@@ -3,8 +3,10 @@
 static int rc_root_top(void) { return 576; }
 static EpdRect rc_done_rect(void){return(EpdRect){36,1141,612,58};}
 static EpdRect rc_tab_rect(int i){return(EpdRect){40+i*202,rc_root_top()+100,200,46};}
-static EpdRect rc_grid_rect(int i) { return (EpdRect){36+(i%2)*314,746+(i/2)*152,298,138}; }
-static EpdRect rc_heading_link_rect(void) { return (EpdRect){36,1048,612,78}; }
+// koko：排版页多一行「只改這本書」，四宫格与题头行略压扁。/ koko: room for the per-book row; grid and heading rows shrink a little.
+static EpdRect rc_grid_rect(int i) { return (EpdRect){36+(i%2)*314,744+(i/2)*128,298,118}; }
+static EpdRect rc_heading_link_rect(void) { return (EpdRect){36,1000,612,66}; }
+static EpdRect rc_profile_rect(void) { return (EpdRect){36,1074,612,60}; }
 enum { RC_HEADING_TOP = 576 };
 static EpdRect rc_heading_align_rect(int i) { return (EpdRect){36+i*208,680,196,54}; }
 static EpdRect rc_heading_size_rect(unsigned plus) { return (EpdRect){plus ? 576 : 360,747,62,48}; }
@@ -98,6 +100,10 @@ static void rc_draw_settings(uint8_t*fb){
         const char*const values[]={"字号 · 字体 · 字重","边距 · 行距 · 缩进","全屏 · 图片 · 竖排","样式 · 范围 · 位置"};
         for(int i=0;i<4;++i)rc_link(fb,rc_grid_rect(i),titles[i],values[i]);
         rc_link(fb,rc_heading_link_rect(),"章节题头",rc_heading_styles[app_settings_book_heading_style()]);
+        // koko：开启后五组设置只属于这本书。/ koko: when on, the five groups belong to this book only.
+        EpdRect profile=rc_profile_rect();rc_card(fb,profile);
+        rc_text(fb,(EpdRect){profile.x+21,profile.y+8,profile.width-130,44},26,"只改這本書",false,false);
+        draw_reading_switch(fb,(EpdRect){profile.x+profile.width-89,profile.y+10,69,39},app_settings_book_profile_active());
     }else if(s_rc_tab==1){
         rc_text(fb,(EpdRect){42,746,590,30},21,"翻页效果",false,false);
         for(int i=0;i<RC_EFFECT_COUNT;++i){EpdRect r=rc_effect_rect(i);bool on=app_settings_reader_turn_effect()==rc_effect_id(i);

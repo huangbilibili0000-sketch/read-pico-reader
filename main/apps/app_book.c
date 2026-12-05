@@ -532,6 +532,7 @@ static bool s_book_fonts_applied;
 // The font switch needs the current chapter re-typeset, but not from the touch callback: the
 // stack there is too deep.
 static bool s_fonts_reload_pending, s_reader_rule_pending;
+static bool s_profile_reload_pending;  // koko 逐书设置切换后重排 / koko re-typeset after a per-book toggle
 // 只计用户主动换字体后的实际回退，每次选择最多记一次；预览和后台重试不计数。
 // Count actual fallbacks after explicit choices once each, excluding preview loads and background retries.
 // S31同次开书累计手动与运行时回退，正常恢复后再次回退视为新的一次。
@@ -3533,7 +3534,8 @@ static void draw_font_settings(uint8_t* fb) {
     const bool enabled[]={app_settings_book_fonts(),app_settings_book_antialias()};
     for(unsigned i=0;i<2;++i){EpdRect card=toggles[i];int cy=card.y+card.height/2;
         ui_fill_round_rect(fb,card,20,UI_GRAY_WHITE);ui_draw_control_frame(fb,card,20,0x70);
-        ui_text_fixed_vc(fb,card.x+21,cy,23,labels[i],EPD_DRAW_ALIGN_LEFT,false);
+        // koko：与「字重」标题同样随系统字号缩放。/ koko: scale with the system size like the 字重 title.
+        ui_text_vc(fb,card.x+21,cy,23,labels[i],EPD_DRAW_ALIGN_LEFT,false);
         draw_reading_switch(fb,(EpdRect){card.x+card.width-89,cy-19,69,39},enabled[i]);
     }
     ui_fill_round_rect(fb, (EpdRect){36, 1141, 612, 58}, 20, UI_GRAY_BLACK);
@@ -5855,6 +5857,8 @@ static bool reader_image_dims(void* ctx, int image, int* width, int* height) {
 #include "book_ticket_reader.inc"
 static void free_book(void) {
     s_reader_rule_pending = false;
+    // koko：关书时写回并卸下逐书设置，回到全局值。/ koko: flush and drop the per-book profile, returning to globals.
+    app_settings_book_profile_close();
     if (s_txt_opening) {
         s_txt_opening = false;
         pico_boot_book_end(false);
@@ -6185,6 +6189,27 @@ static void skip_hidden_image_pages(app_ctx_t *ctx, int direction) {
 }
 #include "apps/book_opening_notice.inc"
 
+// koko：把当前（可能是逐书）阅读/排版设置推给排版器；开书和进入书架页都调用，换书立刻生效。
+// koko: publish the current (possibly per-book) reading/layout settings to the typesetter; called on
+// book open and page entry so switching books applies that book's spacing and margins at once.
+static void reader_apply_layout_state(void) {
+    book_layout_set_spacing(app_settings_book_line_spacing(), app_settings_book_paragraph_spacing());
+    book_layout_set_images_visible(!app_settings_reader_hide_images());
+    book_layout_set_vertical(app_settings_book_vertical());
+    book_layout_set_typography(((int)app_settings_book_tracking() + APP_BOOK_TRACK_MIN));
+    book_layout_set_first_line_indent(app_settings_book_indent());
+    book_layout_set_first_line_indent_adjust(app_settings_book_indent_adjust());
+    book_layout_set_reading_line(app_settings_book_reading_line());
+    book_layout_set_reading_line_full(app_settings_book_reading_line_full());
+    book_layout_set_reading_line_offset(app_settings_book_reading_line_offset());
+    book_layout_set_reading_line_lr(app_settings_book_reading_line_lr());
+    s_px = app_settings_book_px();
+    if (s_px < BOOK_PX_MIN || s_px > BOOK_PX_MAX) s_px = 48;
+    s_margin = app_settings_book_margin();
+    s_margin_y = app_settings_book_margin_y();
+    s_line_spacing = app_settings_book_line_spacing();
+}
+
 static bool open_book_impl(app_ctx_t* ctx, const char* path) {
     if (!book_file_path_supported(path)) {
         copy_text(s_message, sizeof(s_message), "此版本仅支持 TXT 和 EPUB 书籍");
@@ -6262,6 +6287,10 @@ static bool open_book_impl(app_ctx_t* ctx, const char* path) {
     }
     save_progress();
     free_book();
+    // koko：先载入这本书的逐书设置（没有就是全局），后面的全屏、字体、排版都按它来。
+    // koko: load this book's profile first (globals when absent) so fullscreen, faces and layout follow it.
+    (void)app_settings_book_profile_open(path);
+    reader_apply_layout_state();
     s_reader_fullscreen = s_requested_resume_mode ? s_requested_fullscreen : app_settings_reader_default_fullscreen();
     s_requested_resume_mode = false;
     if (!pending_reserve(path)) {
@@ -6324,8 +6353,8 @@ static bool open_book_impl(app_ctx_t* ctx, const char* path) {
         }
         resume = progress == ESP_OK;
     }
-    // 排版字号以全局阅读设置为准；旧书进度只决定阅读位置。
-    // Use the shared reading size for every book; per-book progress restores position only.
+    // 排版字号以阅读设置为准（koko：开了「只改這本書」就是这本书自己的）；旧书进度只决定阅读位置。
+    // The reading size comes from settings (koko: the book's own when per-book is on); progress restores position only.
     s_px = app_settings_book_px();
     if (s_px < BOOK_PX_MIN || s_px > BOOK_PX_MAX) s_px = 48;
     size_t chapter = resume && p.chapter < book_chapter_count() ? p.chapter : 0;
@@ -9296,6 +9325,8 @@ static void on_enter(app_ctx_t* ctx) {
     ble_pt_raw_t old_raw;
     while (ble_pt_pop_key(&old_key)) {}
     while (ble_pt_pop_raw(&old_raw)) {}
+    // koko：回到已打开的书时重新载入它的逐书设置。/ koko: reload the open book's profile on re-entry.
+    if (s_text && s_path[0]) (void)app_settings_book_profile_open(s_path);
     book_layout_set_spacing(app_settings_book_line_spacing(), app_settings_book_paragraph_spacing());
     book_layout_set_vertical_balance(true);
     book_layout_set_images_visible(!app_settings_reader_hide_images());
@@ -9420,6 +9451,8 @@ static void on_enter(app_ctx_t* ctx) {
 
 }
 static void book_on_exit(app_ctx_t* ctx) {
+    // koko：离开书架/阅读页时回到全局设置，别的页面看到的是全局值。/ koko: other pages see globals after leaving.
+    app_settings_book_profile_close();
     s_editor_from_bulk=false;
     s_rescan_prompt=s_import_all_pending=false;
     if(s_import_candidates){book_import_reset();s_import_candidates=false;s_shelf_cache_valid=false;}
@@ -10475,6 +10508,7 @@ static app_redraw_t shelf_cover_tick(app_ctx_t *ctx) {
 }
 
 static app_redraw_t on_tick(app_ctx_t* ctx) {
+    app_settings_book_profile_flush();  // koko：逐书改动写回 TF 卡 / koko: persist per-book edits
     if(s_import_candidates&&book_import_running())return library_import_tick(ctx);
     if((s_view==SHELF&&s_library_setup_pending)||s_rescan_prompt)return APP_REDRAW_NONE;
     if (s_shelf_open_queued && resume_media_wait(ctx)) return APP_REDRAW_NONE;
@@ -10507,6 +10541,11 @@ static app_redraw_t on_tick(app_ctx_t* ctx) {
     // 字体开关留下的重排在这里做：触摸回调的栈太深，一章排下来会把主任务栈顶穿（实测溢出过）。
     // The font switch's re-typeset happens here: the touch callback runs too deep, and laying out a
     // chapter from there overran the main task stack (measured).
+    if (s_profile_reload_pending) {
+        s_profile_reload_pending = false;
+        if (s_text) (void)load_chapter(ctx, s_chapter, reader_saved_offset(s_page), false);
+        return APP_REDRAW_PAGE;
+    }
     if (s_fonts_reload_pending) {
         s_fonts_reload_pending = false;
         if (s_text && book_kind() == BOOK_KIND_EPUB)

@@ -20,6 +20,27 @@ static app_redraw_t rc_open(app_ctx_t*ctx,reader_panel_t panel){
     s_reader_panel=panel;rc_invalidate();return APP_REDRAW_PAGE;
 }
 static app_redraw_t rc_to_root(app_ctx_t*ctx,unsigned tab){s_rc_menu_slot=-1;s_rc_tab=tab;return rc_open(ctx,READER_PANEL_REFRESH_SETTINGS);}
+// koko：切换「只改這本書」；关掉时回到全局值，所以字重、字号、边距等都要重新套用并在浅栈重排本章。
+// koko: toggle per-book settings; turning it off returns to globals, so weight, size and margins are
+// reapplied and the chapter re-typesets on the shallow tick stack.
+static app_redraw_t rc_toggle_book_profile(app_ctx_t*ctx){
+    (void)ctx;
+    if(!s_path[0])return APP_REDRAW_NONE;
+    const bool on=!app_settings_book_profile_active();
+    if(!app_settings_book_profile_enable(s_path,on)){
+        copy_text(s_reader_notice,sizeof(s_reader_notice),"逐書設定寫入失敗，請檢查 TF 卡");
+        s_reader_notice_until=esp_timer_get_time()/1000+2200;
+        return APP_REDRAW_PAGE;
+    }
+    reader_apply_layout_state();
+    app_font_activate_reading();
+    if(app_settings_book_fonts()!=s_book_fonts_applied){s_book_fonts_applied=app_settings_book_fonts();book_set_embedded_fonts(s_book_fonts_applied);}
+    copy_text(s_reader_notice,sizeof(s_reader_notice),on?"已開啟：設定只套用這本書":"已關閉：回到全部書共用設定");
+    s_reader_notice_until=esp_timer_get_time()/1000+1800;
+    s_profile_reload_pending=true;
+    invalidate_prep();
+    return APP_REDRAW_PAGE;
+}
 static app_redraw_t rc_execute(app_ctx_t*ctx,unsigned action){
     if(!s_text||s_view!=READING||s_clear_confirm||!reader_controls_action_allowed(action,KIIKO_BOARD_METALIO47))return APP_REDRAW_NONE;
     if(action!=RC_AUTOTURN)rc_pause_auto();
@@ -174,6 +195,7 @@ static app_redraw_t rc_panel_action(app_ctx_t*ctx,int x,int y,bool*handled){
     for(int i=0;i<3;++i)if(ui_rect_hit(rc_tab_rect(i),x,y)){s_rc_tab=i;return APP_REDRAW_PAGE;}
     if(s_rc_tab==0){
         if (ui_rect_hit(rc_heading_link_rect(),x,y)) return rc_open(ctx,READER_PANEL_HEADING_SETTINGS);
+        if (ui_rect_hit(rc_profile_rect(),x,y)) return rc_toggle_book_profile(ctx);
         for(int i=0;i<4;++i)if(ui_rect_hit(rc_grid_rect(i),x,y)){
             const reader_panel_t panels[]={READER_PANEL_FONT_SETTINGS,READER_PANEL_LAYOUT_SETTINGS,READER_PANEL_READING_DISPLAY,READER_PANEL_RULE_SETTINGS};
             s_rc_font_root=true;return rc_open(ctx,panels[i]);}
@@ -272,6 +294,7 @@ static int rc_hit_target(int x,int y){
         for(int i=0;i<3;++i)if(ui_rect_hit(rc_tab_rect(i),x,y))return 10+i;
         if(s_rc_tab==0){
             if (ui_rect_hit(rc_heading_link_rect(),x,y)) return 104;
+            if (ui_rect_hit(rc_profile_rect(),x,y)) return 105;
             for(int i=0;i<4;++i)if(ui_rect_hit(rc_grid_rect(i),x,y))return 100+i;
         }
         if(s_rc_tab==1){for(int i=0;i<RC_EFFECT_COUNT;++i)if(ui_rect_hit(rc_effect_rect(i),x,y))return 100+i;

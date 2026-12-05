@@ -294,6 +294,15 @@ int app_settings_book_paragraph_spacing(void);
 void app_settings_set_book_paragraph_spacing(int percent);
 /// 同一次提交保存阅读排版，失败保留当前运行设置。/ Commit reader layout together, retaining live settings on failure.
 bool app_settings_try_book_layout(uint8_t px, uint8_t margin, int line, int paragraph, uint8_t margin_y);
+/// koko「只改這本書」：打开书时载入它的逐书设置（没有则用全局）；关书时恢复全局。
+/// koko per-book settings: load the book's profile on open (globals otherwise); restore globals on close.
+bool app_settings_book_profile_open(const char *book_path);
+void app_settings_book_profile_close(void);
+bool app_settings_book_profile_active(void);
+/// 开启时以当前值建立这本书的档案；关闭时删除档案并回到全局值。/ On: start the book's profile from current values; off: delete it and return to globals.
+bool app_settings_book_profile_enable(const char *book_path, bool on);
+/// 有未写入的逐书改动时写入 TF 卡；主循环调用。/ Write pending per-book changes to the card; call from the loop.
+void app_settings_book_profile_flush(void);
 /// 书架样式：1 深色书轨、2 亚克力、5 列表、6 液态玻璃；旧3/4安全回退2。/ Shelf styles: rail (1), acrylic (2), list (5), liquid glass (6); retired IDs 3/4 fall back to 2.
 uint8_t app_settings_shelf_style(void);
 /// 三种封面书架的进度角标，不影响列表进度。/ Progress badges on cover shelves, independent of list metadata.

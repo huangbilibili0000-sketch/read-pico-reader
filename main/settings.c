@@ -51,6 +51,30 @@ static bool reader_full_pages_valid(uint8_t pages) {
 
 #define TAG "settings"
 #define NVS_NS KIIKO_BOARD_SETTINGS_NAMESPACE
+/* ---- koko：逐书设置的写入拦截 / koko: per-book settings write interception ---- */
+// 「只改這本書」开启时，阅读/排版类设置只改内存并写进这本书的 TF 卡档案，不写 NVS 全局值。
+// With 「只改這本書」 on, reading/layout setters change RAM and this book's TF profile only, never the NVS globals.
+static bool s_book_profile_active, s_book_profile_dirty;
+static bool book_profile_key(const char *key) {
+    static const char *const keys[] = {
+        "bk_px","bk_weight","bk_wfine","bk_aa","bk_bg","rd_immersive","rd_full_start","rd_equal","rd_no_image",
+        "bk_line","bk_line_full","bk_para_full","bk_para","bk_margin","bk_margin_y","bk_track","bk_indent",
+        "bk_indent_adj","bk_rule","bk_rule_y","bk_rule_x","bk_rule_full","bk_rule_saved","bk_fonts","bk_vert",
+        "bk_heading","bk_head_v2","bk_head_size"};
+    if (!key) return false;
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) if (!strcmp(key, keys[i])) return true;
+    return false;
+}
+static esp_err_t koko_nvs_set_u8(nvs_handle_t h, const char *key, uint8_t value) {
+    if (s_book_profile_active && book_profile_key(key)) { s_book_profile_dirty = true; return ESP_OK; }
+    return (nvs_set_u8)(h, key, value);
+}
+static esp_err_t koko_nvs_set_str(nvs_handle_t h, const char *key, const char *value) {
+    if (s_book_profile_active && book_profile_key(key)) { s_book_profile_dirty = true; return ESP_OK; }
+    return (nvs_set_str)(h, key, value);
+}
+#define nvs_set_u8(h, key, value) koko_nvs_set_u8((h), (key), (value))
+#define nvs_set_str(h, key, value) koko_nvs_set_str((h), (key), (value))
 #include "settings_reader_controls.inc"
 #include "settings_shelf_followup.inc"
 #define NVS_KEY_SLEEP "sleep"
@@ -1915,3 +1939,5 @@ esp_err_t app_settings_sync_import(const uint8_t *data, size_t length) {
     if (error != ESP_OK) ESP_LOGW(TAG, "configuration restore: %s", esp_err_to_name(error));
     return error;
 }
+
+#include "settings_book_profile.inc"
