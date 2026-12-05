@@ -30,6 +30,11 @@
 #include "ui_kit.h"
 #include "ui_nav.h"
 #include "ui_wifi_qr.h"
+#include "ui_keyboard.h"
+#include "ui_text_input.h"
+#include "book_library.h"
+#include "display.h"
+#include "e0470_epaper_waveform.h"
 // koko：界面消息按当前语言（含繁体）构造。/ koko: build UI messages in the active language, Traditional included.
 #ifdef KIIKO_UI_LOCALIZATION
 #include "ui_locale_format.h"
@@ -44,6 +49,10 @@
 #define RD_REFRESH_RECT ((EpdRect){36, 976, 184, 84})
 #define RD_MORE_RECT ((EpdRect){250, 976, 184, 84})
 #define RD_LOGOUT_RECT ((EpdRect){464, 976, 184, 84})
+// koko：书库搜索。/ koko: catalog search.
+#define RD_SEARCH_RECT ((EpdRect){530, 79, 118, 56})
+#define RD_FIELD_RECT ((EpdRect){36, 242, 612, 82})
+#define RD_CLEAR_RECT ((EpdRect){36, 458, 220, 66})
 
 extern const app_desc_t app_transfer;
 
@@ -54,6 +63,11 @@ static unsigned s_seen_revision, s_seen_imports;
 static bool s_progress_started;
 static char s_progress_note[64];
 static char s_qr[256];
+static bool s_search;
+static char s_query_draft[64];
+static ui_text_edit_t s_query_input;
+static EpdRect s_input_area;
+static bool s_input_layout, s_input_settle;
 
 static EpdRect row_rect(int index) {
     return (EpdRect){36, RD_ROW_TOP + index * RD_ROW_STEP, 612, RD_ROW_HEIGHT};
@@ -100,13 +114,46 @@ static bool rd_navigation_visible(app_ctx_t* ctx) {
     return s_wifi_stage;
 }
 static bool rd_present(app_ctx_t* ctx, app_redraw_t redraw) {
-    return s_wifi_live && app_transfer.present && app_transfer.present(ctx, redraw);
+    if (s_wifi_live) return app_transfer.present && app_transfer.present(ctx, redraw);
+    if (!s_search || redraw != APP_REDRAW_AREA) return false;
+#if KIIKO_BOARD_METALIO47
+    display_monochrome_content(ctx->fb);
+#endif
+    if (s_input_settle) {
+        guard_draw_result(ctx->hl, update_display_area_full_with(ctx->hl, &E0470_WAVEFORM, MODE_GL16, s_input_area));
+        s_input_settle = false;
+        return true;
+    }
+    guard_draw_result(ctx->hl, update_display_area_diff_with(ctx->hl,
+        s_input_layout ? &E0470_WAVEFORM : &E0470_FOLLOW_WAVEFORM, s_input_layout ? MODE_GL16 : MODE_DU, s_input_area));
+    return true;
+}
+static app_redraw_t search_paint(app_ctx_t* ctx, bool field) {
+    ui_keyboard_update_t update = ui_keyboard_update(ctx->fb, UI_SYSTEM_KEYBOARD_TOP, RD_FIELD_RECT, 29, false, NULL, field);
+    s_input_area = update.area; s_input_layout = update.layout; s_input_settle = update.settle;
+    return update.area.width ? APP_REDRAW_AREA : APP_REDRAW_NONE;
+}
+static void search_open(void) {
+    readest_sync_get_query(s_query_draft, sizeof(s_query_draft));
+    ui_text_edit_init(&s_query_input, s_query_draft, sizeof(s_query_draft));
+    ui_text_edit_place(&s_query_input, strlen(s_query_draft));
+    ui_keyboard_begin(&s_query_input, false);
+    s_search = true;
+}
+static app_redraw_t search_apply(void) {
+    ui_keyboard_end();
+    s_search = false;
+    readest_sync_set_query(s_query_draft);
+    s_page = 0;
+    if (!readest_sync_busy()) readest_sync_start(1);
+    return APP_REDRAW_FULL;
 }
 static bool rd_back_swipe_area(app_ctx_t* ctx, const ui_gesture_event_t* event) {
     return !s_wifi_live || !app_transfer.back_swipe_area || app_transfer.back_swipe_area(ctx, event);
 }
 static app_redraw_t rd_key(app_ctx_t* ctx, int key) {
     if (s_wifi_live && app_transfer.on_key) return app_transfer.on_key(ctx, key);
+    if (s_search) { ui_keyboard_end(); s_search = false; return APP_REDRAW_FULL; }
     ctx->request_return = true;
     return APP_REDRAW_NONE;
 }
@@ -122,6 +169,7 @@ static void rd_enter(app_ctx_t* ctx) {
 }
 
 static void rd_exit(app_ctx_t* ctx) {
+    if (s_search) { ui_keyboard_end(); s_search = false; }
     rd_wifi_close(ctx);
     s_wifi_stage = false;
     if (readest_sync_import_count() != s_seen_imports) book_store_notify_changed();
@@ -131,6 +179,7 @@ static void rd_exit(app_ctx_t* ctx) {
 }
 
 static void rd_media_lost(app_ctx_t* ctx) {
+    if (s_search) { ui_keyboard_end(); s_search = false; }
     rd_wifi_close(ctx);
     s_wifi_stage = false;
     s_resume_refresh = false;
@@ -193,17 +242,37 @@ static void render(app_ctx_t* ctx, uint8_t* fb) {
         ui_text_vc(fb, 342, 430, 24, "正在准备 WiFi 连接…", EPD_DRAW_ALIGN_CENTER, false);
         return;
     }
+    if (s_search) {
+        ui_clear_page(fb);
+        ui_nav_status(fb);
+        ui_nav_back(fb, 36, 79);
+        ui_text_box(fb, (EpdRect){120, 79, 380, 66}, 34, "搜索书库", EPD_DRAW_ALIGN_CENTER, false);
+        ui_text_box(fb, (EpdRect){530, 79, 118, 66}, 26, "搜索", EPD_DRAW_ALIGN_CENTER, false);
+        ui_text_input_draw(fb, &s_query_input, RD_FIELD_RECT, 29, false, NULL);
+        ui_text_box(fb, (EpdRect){36, 352, 612, 84}, 22, "输入书名或作者，留空显示全部", EPD_DRAW_ALIGN_LEFT, false);
+        ui_draw_button(fb, RD_CLEAR_RECT, "清除搜索", false);
+        ui_keyboard_draw(fb, UI_SYSTEM_KEYBOARD_TOP);
+        return;
+    }
     readest_sync_status_t status;
     readest_sync_get_status(&status);
+    char query[64];
+    readest_sync_get_query(query, sizeof(query));
 
     ui_clear_page(fb);
     ui_nav_status(fb);
     ui_nav_back(fb, 36, 79);
     ui_text_vc(fb, 342, 107, 34, "Readest 书库", EPD_DRAW_ALIGN_CENTER, false);
+    if (status.linked) ui_draw_button(fb, RD_SEARCH_RECT, "搜索", false);
     if (status.message[0])
         ui_text_box(fb, (EpdRect){36, 138, 612, 40}, 20, status.message, EPD_DRAW_ALIGN_CENTER, false);
     if (s_progress_note[0])
         ui_text_box(fb, (EpdRect){36, 176, 612, 34}, 18, s_progress_note, EPD_DRAW_ALIGN_CENTER, false);
+    else if (query[0] && status.linked) {
+        char line[96];
+        snprintf(line, sizeof(line), "搜索：%s", query);
+        ui_text_box(fb, (EpdRect){36, 176, 612, 34}, 18, line, EPD_DRAW_ALIGN_CENTER, false);
+    }
 
     if (!status.linked) {
         if (s_qr[0]) {
@@ -224,11 +293,12 @@ static void render(app_ctx_t* ctx, uint8_t* fb) {
 
     int count = readest_sync_book_count();
     if (!count) {
-        ui_text_vc(fb, 342, 430, 24, status.busy ? "正在读取 Readest 书库…" : "这一页没有 EPUB",
+        ui_text_vc(fb, 342, 430, 24, status.busy ? "正在读取 Readest 书库…" : query[0] ? "找不到符合的书" : "这一页没有书",
                    EPD_DRAW_ALIGN_CENTER, false);
-        ui_text_vc(fb, 342, 500, 19, "先在 Readest App 把 EPUB 上传到云端", EPD_DRAW_ALIGN_CENTER, false);
+        ui_text_vc(fb, 342, 500, 19, query[0] ? "可点右上角搜索换个关键词" : "先在 Readest App 把 EPUB 上传到云端",
+                   EPD_DRAW_ALIGN_CENTER, false);
     } else {
-        if (status.username[0]) {
+        if (status.username[0] && !query[0] && !s_progress_note[0]) {
             char who[96];
             snprintf(who, sizeof(who), "账号 %s", status.username);
             ui_text_vc(fb, 342, 192, 17, who, EPD_DRAW_ALIGN_CENTER, false);
@@ -243,14 +313,14 @@ static void render(app_ctx_t* ctx, uint8_t* fb) {
             draw_row(fb, i, &book);
         }
         char label[64];
-        snprintf(label, sizeof(label), "%d/%d · 云端第%d页", s_page + 1, pages, status.page > 0 ? status.page : 1);
+        snprintf(label, sizeof(label), "第 %d 页", (status.page > 1 ? (status.page - 1) * 4 : 0) + s_page + 1);
         ui_pager_draw_at(fb, label, s_page, pages, false, -1, 852);
     }
     ui_draw_button(fb, RD_REFRESH_RECT, status.busy ? "处理中…" : "刷新", false);
     const char* more = status.has_more ? "下一批" : (status.page > 1 ? "回第一批" : "下一批");
     ui_draw_button(fb, RD_MORE_RECT, more, false);
     ui_draw_button(fb, RD_LOGOUT_RECT, "登出", false);
-    ui_text_vc(fb, 342, 1122, 18, "下载的书放在 books 目录，书架会自动加入", EPD_DRAW_ALIGN_CENTER, false);
+    ui_text_vc(fb, 342, 1122, 18, "下载的书放在 books/Readest 文件夹，并自动加入书架", EPD_DRAW_ALIGN_CENTER, false);
 }
 
 static app_redraw_t action_at(app_ctx_t* ctx, uint16_t x, uint16_t y) {
@@ -266,6 +336,10 @@ static app_redraw_t action_at(app_ctx_t* ctx, uint16_t x, uint16_t y) {
             return APP_REDRAW_PAGE;
         }
         return APP_REDRAW_NONE;
+    }
+    if (ui_rect_hit(RD_SEARCH_RECT, x, y)) {
+        search_open();
+        return APP_REDRAW_FULL;
     }
     int count = readest_sync_book_count(), pages = (count + RD_ROWS - 1) / RD_ROWS;
     int target = ui_pager_target(ui_pager_hit_at(x, y, 852), s_page, pages);
@@ -317,9 +391,23 @@ static app_redraw_t rd_tick(app_ctx_t* ctx) {
         }
         return redraw;
     }
+    if (s_search) {
+        if (ctx->consumed) return APP_REDRAW_NONE;
+        bool held = !ctx->released && ctx->touch && ctx->touch->touched && ctx->touch->count == 1;
+        if (ui_keyboard_hold_tick(held, ctx->touch ? ctx->touch->x : 0, ctx->touch ? ctx->touch->y : 0, ctx->now_ms) ==
+            UI_KEYBOARD_CHANGED)
+            return search_paint(ctx, false);
+        return ui_keyboard_idle_tick(ctx->touch && ctx->touch->touched, ctx->now_ms) == UI_KEYBOARD_CHANGED
+                   ? search_paint(ctx, false) : APP_REDRAW_NONE;
+    }
     readest_sync_status_t status;
     readest_sync_get_status(&status);
     sync_qr(&status);
+    {
+        // 新下载的书在主线程加入书架（只选部分书上架时也会出现）。/ Shelve new downloads on the main thread.
+        char path[400];
+        while (readest_sync_take_imported(path, sizeof(path))) (void)book_library_include(path);
+    }
     unsigned imported = readest_sync_import_count();
     if (imported != s_seen_imports) {
         s_seen_imports = imported;
@@ -345,7 +433,7 @@ static app_redraw_t rd_tick(app_ctx_t* ctx) {
             local.byte_off = 0;
             local.pct = (uint8_t)(cloud.pct > 100 ? 100 : cloud.pct);
             if (book_progress_save(cloud.path, &local) == ESP_OK)
-                snprintf(s_progress_note, sizeof(s_progress_note), "已同步 Readest 進度：%d%%", cloud.pct);
+                snprintf(s_progress_note, sizeof(s_progress_note), "已同步 Readest 进度：%d%%", cloud.pct);
             return APP_REDRAW_PAGE;
         }
     }
@@ -362,6 +450,35 @@ static bool rd_edge_back(app_ctx_t* ctx) {
 
 static app_redraw_t rd_gesture(app_ctx_t* ctx, const ui_gesture_event_t* event) {
     if (s_wifi_live) return app_transfer.on_gesture ? app_transfer.on_gesture(ctx, event) : APP_REDRAW_NONE;
+    if (s_search) {
+        if (event->type == UI_GESTURE_PRESS)
+            return event->y0 >= UI_SYSTEM_KEYBOARD_TOP && ui_keyboard_press(event->x0, event->y0, UI_SYSTEM_KEYBOARD_TOP, ctx->now_ms)
+                       ? search_paint(ctx, false) : APP_REDRAW_NONE;
+        bool feedback = event->type != UI_GESTURE_LONG_PRESS && ui_keyboard_release();
+        if (event->type == UI_GESTURE_SWIPE_L || event->type == UI_GESTURE_SWIPE_R) {
+            bool page = ui_keyboard_page(event->type == UI_GESTURE_SWIPE_L ? 1 : -1);
+            return page || feedback ? search_paint(ctx, false) : APP_REDRAW_NONE;
+        }
+        if (event->type != UI_GESTURE_TAP) return feedback ? search_paint(ctx, false) : APP_REDRAW_NONE;
+        if (event->y0 < 160) {
+            if (event->x0 > 510) return search_apply();
+            ui_keyboard_end();
+            s_search = false;
+            return APP_REDRAW_FULL;
+        }
+        if (ui_rect_hit(RD_CLEAR_RECT, event->x0, event->y0)) {
+            s_query_draft[0] = 0;
+            return search_apply();
+        }
+        if (event->y0 < UI_SYSTEM_KEYBOARD_TOP) {
+            if (ui_text_input_tap(&s_query_input, RD_FIELD_RECT, 29, false, NULL, event->x0, event->y0))
+                return search_paint(ctx, true);
+            return feedback ? search_paint(ctx, false) : APP_REDRAW_NONE;
+        }
+        ui_keyboard_result_t result = ui_keyboard_tap(event->x0, event->y0, UI_SYSTEM_KEYBOARD_TOP, ctx->now_ms);
+        if (result == UI_KEYBOARD_DONE) return search_apply();
+        return result == UI_KEYBOARD_CHANGED || feedback ? search_paint(ctx, false) : APP_REDRAW_NONE;
+    }
     if (event->type != UI_GESTURE_TAP) return APP_REDRAW_NONE;
     return action_at(ctx, event->x0, event->y0);
 }

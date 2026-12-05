@@ -28,12 +28,12 @@ static app_redraw_t rc_toggle_book_profile(app_ctx_t*ctx){
     if(!s_path[0])return APP_REDRAW_NONE;
     const bool on=!app_settings_book_profile_active();
     if(!app_settings_book_profile_enable(s_path,on)){
-        copy_text(s_reader_notice,sizeof(s_reader_notice),"逐書設定寫入失敗，請檢查 TF 卡");
+        copy_text(s_reader_notice,sizeof(s_reader_notice),"逐书设置写入失败，请检查 TF 卡");
         s_reader_notice_until=esp_timer_get_time()/1000+2200;
         return APP_REDRAW_PAGE;
     }
     reader_apply_layout_state();
-    copy_text(s_reader_notice,sizeof(s_reader_notice),on?"已開啟：設定只套用這本書":"已關閉：回到全部書共用設定");
+    copy_text(s_reader_notice,sizeof(s_reader_notice),on?"已开启：设置只用于这本书":"已关闭：回到全部书共用设置");
     s_reader_notice_until=esp_timer_get_time()/1000+1800;
     s_profile_reload_pending=true;
     invalidate_prep();
@@ -144,8 +144,8 @@ static app_redraw_t rc_panel_action(app_ctx_t*ctx,int x,int y,bool*handled){
         return APP_REDRAW_NONE;
     }
     if(s_reader_panel==READER_PANEL_READING_DISPLAY){
-        *handled=true;if(y<740||ui_rect_hit((EpdRect){32,765,64,64},x,y)||ui_rect_hit(rc_done_rect(),x,y))return rc_to_root(ctx,0);
-        for(int i=0;i<4;++i)if(ui_rect_hit(rc_display_rect(i),x,y)){
+        *handled=true;if(y<RC_DISPLAY_TOP||ui_rect_hit((EpdRect){32,RC_DISPLAY_TOP+25,64,64},x,y)||ui_rect_hit(rc_done_rect(),x,y))return rc_to_root(ctx,0);
+        for(int i=0;i<6;++i)if(ui_rect_hit(rc_display_rect(i),x,y)){
             if(!i){if(!app_settings_set_reader_default_fullscreen(!app_settings_reader_default_fullscreen()))rc_notice(ctx,"保存失败，请重试");return APP_REDRAW_PAGE;}
             return apply_reader_option(ctx,i);
         }
@@ -273,7 +273,7 @@ static int rc_hit_target(int x,int y){
     }
     if(s_reader_panel==READER_PANEL_READING_DISPLAY){
         if(y<826||ui_rect_hit(rc_done_rect(),x,y))return 999;
-        for(int i=0;i<4;++i)if(ui_rect_hit(rc_display_rect(i),x,y))return 100+i;
+        for(int i=0;i<6;++i)if(ui_rect_hit(rc_display_rect(i),x,y))return 100+i;
         return -1;
     }
     if (s_reader_panel == READER_PANEL_HEADING_SETTINGS) {

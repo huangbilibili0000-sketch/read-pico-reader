@@ -57,6 +57,10 @@ void book_layout_set_reading_line_full(bool full);
 void book_layout_set_reading_line_offset(int offset_px);
 /// koko：阅读线左右移动 -20..+20 像素；竖排另含 +14px 居中基准。/ koko: horizontal guide shift; vertical adds a +14 px centred baseline.
 void book_layout_set_reading_line_lr(int offset_px);
+/// koko：左右对齐（关掉为左齐）、标点可溢出（行尾标点悬挂进留白）。改后需重排。
+/// koko: justify (off = ragged right) and hanging punctuation. Re-typeset after changing.
+void book_layout_set_justify(bool enabled);
+void book_layout_set_hanging_punctuation(bool enabled);
 /// 关闭插图时，排版跳过图片块，不为其保留页或正文空位。/ When false, omit image blocks without reserving pages or body space.
 void book_layout_set_images_visible(bool visible);
 /// 竖排：正文自上而下成列、列序自右向左，标点按竖排禁则处理，拉丁与括号转 90°，插图独占一页。

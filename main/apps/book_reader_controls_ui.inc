@@ -45,7 +45,9 @@ static EpdRect rc_interval_rect(unsigned plus) {
     EpdRect card = rc_auto_card(1);
     return (EpdRect){card.x+(plus?220:16),card.y+card.height-56,62,48};
 }
-static EpdRect rc_display_rect(int i){return(EpdRect){36+(i%2)*314,880+(i/2)*130,298,110};}
+// koko：阅读显示多一行（左右对齐、标点可溢出），面板上移 130。/ koko: one more row; the sheet rises 130 px.
+#define RC_DISPLAY_TOP 610
+static EpdRect rc_display_rect(int i){return(EpdRect){36+(i%2)*314,750+(i/2)*130,298,110};}
 static EpdRect rc_touch_rect(int target){
     switch(target){
     case RC_TAP_CENTER:return(EpdRect){210,934,264,52};
@@ -102,7 +104,7 @@ static void rc_draw_settings(uint8_t*fb){
         rc_link(fb,rc_heading_link_rect(),"章节题头",rc_heading_styles[app_settings_book_heading_style()]);
         // koko：开启后五组设置只属于这本书。/ koko: when on, the five groups belong to this book only.
         EpdRect profile=rc_profile_rect();rc_card(fb,profile);
-        rc_text(fb,(EpdRect){profile.x+21,profile.y+8,profile.width-130,44},26,"只改這本書",false,false);
+        rc_text(fb,(EpdRect){profile.x+21,profile.y+8,profile.width-130,44},26,"只改这本书",false,false);
         draw_reading_switch(fb,(EpdRect){profile.x+profile.width-89,profile.y+10,69,39},app_settings_book_profile_active());
     }else if(s_rc_tab==1){
         rc_text(fb,(EpdRect){42,746,590,30},21,"翻页效果",false,false);
@@ -134,11 +136,13 @@ static void rc_draw_settings(uint8_t*fb){
     rc_done(fb,"完成");ui_text_set_system_scale(false);
 }
 static void rc_draw_display(uint8_t*fb){
-    ui_text_set_system_scale(true);draw_sheet(fb,740,"阅读显示");draw_sheet_back(fb,740);
+    ui_text_set_system_scale(true);draw_sheet(fb,RC_DISPLAY_TOP,"阅读显示");draw_sheet_back(fb,RC_DISPLAY_TOP);
     rc_toggle_card(fb,rc_display_rect(0),"默认全屏",app_settings_reader_default_fullscreen());
     rc_toggle_card(fb,rc_display_rect(1),"关闭上下状态栏",app_settings_reader_immersive());
     rc_toggle_card(fb,rc_display_rect(2),"显示书内图片",!app_settings_reader_hide_images());
     rc_toggle_card(fb,rc_display_rect(3),"竖排（右至左）",app_settings_book_vertical());
+    rc_toggle_card(fb,rc_display_rect(4),"左右对齐",app_settings_book_justify());
+    rc_toggle_card(fb,rc_display_rect(5),"标点可溢出",app_settings_book_hanging_punctuation());
     rc_done(fb,"返回排版");ui_text_set_system_scale(false);
 }
 static void rc_draw_heading_settings(uint8_t *fb) {

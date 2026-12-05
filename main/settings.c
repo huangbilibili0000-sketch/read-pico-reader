@@ -60,7 +60,7 @@ static bool book_profile_key(const char *key) {
         "bk_px","bk_weight","bk_wfine","bk_aa","bk_bg","rd_immersive","rd_full_start","rd_equal","rd_no_image",
         "bk_line","bk_line_full","bk_para_full","bk_para","bk_margin","bk_margin_y","bk_track","bk_indent",
         "bk_indent_adj","bk_rule","bk_rule_y","bk_rule_x","bk_rule_full","bk_rule_saved","bk_fonts","bk_vert",
-        "bk_heading","bk_head_v2","bk_head_size","font"};
+        "bk_heading","bk_head_v2","bk_head_size","font","bk_justify","bk_hang"};
     if (!key) return false;
     for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) if (!strcmp(key, keys[i])) return true;
     return false;
@@ -137,6 +137,9 @@ static esp_err_t koko_nvs_set_str(nvs_handle_t h, const char *key, const char *v
 #define NVS_KEY_BOOK_RULE_OFFSET "bk_rule_y"
 // koko：阅读线左右位置（-20..+20，2px 一步，存为 +20 偏移）。/ koko: guide horizontal offset (-20..+20 in 2px, stored +20).
 #define NVS_KEY_BOOK_RULE_LR "bk_rule_x"
+// koko：左右对齐 / 标点可溢出（存 0/1，默认 1）。/ koko: justify / hanging punctuation (0/1, default 1).
+#define NVS_KEY_BOOK_JUSTIFY "bk_justify"
+#define NVS_KEY_BOOK_HANG "bk_hang"
 #define NVS_KEY_BOOK_RULE_FULL "bk_rule_full"
 #define NVS_KEY_SHELF_STYLE "shelf_ui"
 #define NVS_KEY_SHELF_V22 "shelf_v22"
@@ -221,6 +224,7 @@ static bool s_book_fonts = true;
 static bool s_book_vertical;
 static uint8_t s_book_tracking = -APP_BOOK_TRACK_MIN, s_book_reading_line, s_book_rule_offset = 4;
 static uint8_t s_book_rule_lr = 20;
+static uint8_t s_book_justify = 1, s_book_hang = 1;
 static bool s_book_rule_full;
 #include "settings_reading_line.inc"
 static uint8_t s_book_indent = 2;
@@ -486,6 +490,10 @@ void app_settings_init(void) {
         s_book_rule_offset = rule_offset;
     uint8_t rule_lr = 20;
     if (nvs_get_u8(h, NVS_KEY_BOOK_RULE_LR, &rule_lr) == ESP_OK && rule_lr <= 40) s_book_rule_lr = rule_lr;
+    uint8_t flag = 1;
+    if (nvs_get_u8(h, NVS_KEY_BOOK_JUSTIFY, &flag) == ESP_OK && flag <= 1) s_book_justify = flag;
+    flag = 1;
+    if (nvs_get_u8(h, NVS_KEY_BOOK_HANG, &flag) == ESP_OK && flag <= 1) s_book_hang = flag;
     book_rule_saved_load(h);
     if (nvs_get_u8(h, NVS_KEY_BOOK_INDENT, &indent) == ESP_OK && indent <= 3)
         s_book_indent = indent;
@@ -1096,6 +1104,18 @@ void app_settings_set_book_reading_line_offset(int8_t offset_px) {
     if (index == s_book_rule_offset) return;
     s_book_rule_offset = index;
     nvs_put_u8(NVS_KEY_BOOK_RULE_OFFSET, index);
+}
+bool app_settings_book_justify(void) { return s_book_justify != 0; }
+void app_settings_set_book_justify(bool enabled) {
+    if ((s_book_justify != 0) == enabled) return;
+    s_book_justify = enabled;
+    nvs_put_u8(NVS_KEY_BOOK_JUSTIFY, s_book_justify);
+}
+bool app_settings_book_hanging_punctuation(void) { return s_book_hang != 0; }
+void app_settings_set_book_hanging_punctuation(bool enabled) {
+    if ((s_book_hang != 0) == enabled) return;
+    s_book_hang = enabled;
+    nvs_put_u8(NVS_KEY_BOOK_HANG, s_book_hang);
 }
 int8_t app_settings_book_reading_line_lr(void) { return (int8_t)((int)s_book_rule_lr - 20); }
 void app_settings_set_book_reading_line_lr(int8_t offset_px) {

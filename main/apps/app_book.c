@@ -460,6 +460,9 @@ void app_book_return_from_shelf_style(void){s_manage_style_restore=true;}
 static bool s_shelf_cache_valid, s_cache_sd_present, s_cache_sd_mounted;
 static uint8_t s_cache_shelf_style;
 static bool s_scan_pending, s_clear_confirm;
+// koko：书架「跳到书架页码」面板。/ koko: shelf page-jump sheet.
+static bool s_shelf_jump;
+static int s_shelf_jump_target;
 static bool shelf_waiting_for_index(void) {
 #if KIIKO_BOARD_METALIO47
     if (s_view == SHELF && s_visible_count > 0) return false;
@@ -477,6 +480,14 @@ static struct {
     size_t chapter, offset;
     int64_t until_ms;
 } s_chapter_jump_undo;
+// koko：Readest 手机进度更靠后时先询问；跳过去后可返回原处。
+// koko: ask before jumping to a further-ahead Readest phone position; offer a way back afterwards.
+static struct {
+    bool offer, back;
+    size_t chapter, back_chapter, back_offset;
+    int pct;
+    int64_t until_ms;
+} s_cloud_jump;
 // 微调长按只更新预览，松手后统一重排和保存；离开控件即取消。
 // Held indent adjustments update the preview only; release reflows/saves once and leaving the control cancels.
 static struct {
@@ -2275,7 +2286,7 @@ static bool shelf_pager_release_hit(int action, int x, int y) {
     return ui_rect_hit(hit, x, y);
 }
 static bool shelf_pager_event(app_ctx_t *ctx, const ui_gesture_event_t *ev, app_redraw_t *redraw) {
-    if (s_view != SHELF || s_category_menu || s_sort_menu || s_clear_confirm || s_batch_confirm) return false;
+    if (s_view != SHELF || s_category_menu || s_sort_menu || s_clear_confirm || s_batch_confirm || s_shelf_jump) return false;
     int start = ui_pager_hit(ev->x0, ev->y0);
     bool decorated = s_pressed_control >= 116 && s_pressed_control <= 119;
     if (start < 0 && !decorated) return false;
@@ -4044,6 +4055,12 @@ static EpdRect reader_chapter_key_rect(int key) {
     return (EpdRect){0};
 }
 static EpdRect reader_chapter_undo_rect(void) { return (EpdRect){178, 224, 328, 46}; }
+static EpdRect reader_cloud_card_rect(void) { return (EpdRect){84, 160, 516, 130}; }
+static EpdRect reader_cloud_go_rect(void) { return (EpdRect){108, 228, 226, 48}; }
+static EpdRect reader_cloud_stay_rect(void) { return (EpdRect){350, 228, 226, 48}; }
+static bool reader_cloud_card_visible(void) {
+    return (s_cloud_jump.offer || s_cloud_jump.back) && s_text && s_view == READING && s_reader_panel == READER_PANEL_NONE;
+}
 static bool reader_chapter_undo_visible(void) {
     return s_chapter_jump_undo.valid && s_text && s_view == READING &&
         s_chapter_jump_undo.chapter == s_chapter && s_reader_panel == READER_PANEL_NONE;
@@ -5042,7 +5059,19 @@ static void draw_reader_outer(uint8_t *fb,size_t page) {
         ui_draw_round_rect(fb,notice,24,UI_GRAY_BLACK);
         ui_text_vc(fb, 342, 184, 19, s_reader_notice, EPD_DRAW_ALIGN_CENTER, false);
     }
-    if (reader_chapter_undo_visible()) {
+    if (reader_cloud_card_visible()) {
+        EpdRect card=reader_cloud_card_rect();
+        ui_fill_round_rect(fb,card,20,UI_GRAY_WHITE);ui_draw_control_frame(fb,card,20,0x68);
+        char line[96];
+        if(s_cloud_jump.offer)snprintf(line,sizeof(line),"发现更新的手机进度（第 %u 章）",(unsigned)(s_cloud_jump.chapter+1));
+        else snprintf(line,sizeof(line),"已接力至手机最新进度");
+        ui_text_box(fb,(EpdRect){card.x+16,card.y+14,card.width-32,38},22,line,EPD_DRAW_ALIGN_CENTER,false);
+        EpdRect go=reader_cloud_go_rect(),stay=reader_cloud_stay_rect();
+        ui_fill_round_rect(fb,go,23,s_cloud_jump.offer?UI_GRAY_BLACK:0xe0);
+        ui_text_box(fb,go,21,s_cloud_jump.offer?"点击跳转":"返回原处",EPD_DRAW_ALIGN_CENTER,s_cloud_jump.offer);
+        ui_fill_round_rect(fb,stay,23,0xe0);
+        ui_text_box(fb,stay,21,s_cloud_jump.offer?"留在这里":"知道了",EPD_DRAW_ALIGN_CENTER,false);
+    } else if (reader_chapter_undo_visible()) {
         EpdRect notice={104,160,476,126};
         ui_fill_round_rect(fb,notice,20,UI_GRAY_WHITE);ui_draw_control_frame(fb,notice,20,0x68);
         ui_text_box(fb,(EpdRect){122,174,440,36},22,"已跳转到本章指定页",EPD_DRAW_ALIGN_CENTER,false);
@@ -5241,6 +5270,67 @@ static size_t current_toc_position(void) {
     }
     return selected;
 }
+/* ---- koko：跳到书架页码 / koko: jump to a shelf page ---- */
+#define SHELF_JUMP_TOP 600
+static EpdRect shelf_jump_pct_rect(int i) { return (EpdRect){36 + i * 124, 776, 116, 76}; }
+static EpdRect shelf_jump_step_rect(int i) { return (EpdRect){36 + i * 314, 876, 298, 72}; }
+static EpdRect shelf_jump_go_rect(void) { return (EpdRect){346, 1100, 302, 76}; }
+static EpdRect shelf_jump_cancel_rect(void) { return (EpdRect){36, 1100, 298, 76}; }
+static void draw_shelf_jump(uint8_t *fb) {
+    const int pages = leaves(), rows = shelf_rows();
+    draw_sheet(fb, SHELF_JUMP_TOP, "跳到书架页码");
+    ui_text_box(fb, (EpdRect){36, SHELF_JUMP_TOP + 100, 612, 50}, 23, "选择百分比，先预览目标页码", EPD_DRAW_ALIGN_CENTER, false);
+    static const char *const labels[] = {"0%", "25%", "50%", "75%", "100%"};
+    for (int i = 0; i < 5; ++i) {
+        EpdRect r = shelf_jump_pct_rect(i);
+        int page = pages > 1 ? (i * (pages - 1) + 2) / 4 : 0;
+        bool on = page == s_shelf_jump_target;
+        ui_draw_choice_round_rect(fb, r, 18, on);
+        ui_text_box(fb, ui_inset_rect(r, 8), 26, labels[i], EPD_DRAW_ALIGN_CENTER, on);
+    }
+    static const char *const steps[] = {"‹ 上一页", "下一页 ›"};
+    for (int i = 0; i < 2; ++i) {
+        EpdRect r = shelf_jump_step_rect(i);
+        ui_draw_choice_round_rect(fb, r, 18, false);
+        ui_text_box(fb, ui_inset_rect(r, 8), 26, steps[i], EPD_DRAW_ALIGN_CENTER, false);
+    }
+    ui_text_box(fb, (EpdRect){36, 972, 612, 40}, 22, "目标页码", EPD_DRAW_ALIGN_CENTER, false);
+    char preview[96];
+    unsigned first = (unsigned)(s_shelf_jump_target * rows + 1);
+    unsigned last = (unsigned)((s_shelf_jump_target + 1) * rows);
+    if (last > (unsigned)s_visible_count) last = (unsigned)s_visible_count;
+    if (first > last) first = last;
+    snprintf(preview, sizeof(preview), "第 %d / %d 页 · 第 %u～%u 本", s_shelf_jump_target + 1, pages, first, last);
+    ui_text_box(fb, (EpdRect){36, 1016, 612, 56}, 30, preview, EPD_DRAW_ALIGN_CENTER, false);
+    ui_draw_choice_round_rect(fb, shelf_jump_cancel_rect(), 20, false);
+    ui_text_box(fb, ui_inset_rect(shelf_jump_cancel_rect(), 8), 27, "返回", EPD_DRAW_ALIGN_CENTER, false);
+    ui_draw_choice_round_rect(fb, shelf_jump_go_rect(), 20, true);
+    ui_text_box(fb, ui_inset_rect(shelf_jump_go_rect(), 8), 27, "跳转", EPD_DRAW_ALIGN_CENTER, true);
+}
+static app_redraw_t shelf_turn_page(app_ctx_t *ctx, int direction);
+static app_redraw_t shelf_jump_tap(app_ctx_t *ctx, int x, int y) {
+    const int pages = leaves();
+    if (y < SHELF_JUMP_TOP || ui_rect_hit(shelf_jump_cancel_rect(), x, y)) { s_shelf_jump = false; return APP_REDRAW_PAGE; }
+    for (int i = 0; i < 5; ++i) if (ui_rect_hit(shelf_jump_pct_rect(i), x, y)) {
+        s_shelf_jump_target = pages > 1 ? (i * (pages - 1) + 2) / 4 : 0;
+        return APP_REDRAW_PAGE;
+    }
+    for (int i = 0; i < 2; ++i) if (ui_rect_hit(shelf_jump_step_rect(i), x, y)) {
+        s_shelf_jump_target += i ? 1 : -1;
+        if (s_shelf_jump_target < 0) s_shelf_jump_target = 0;
+        if (s_shelf_jump_target >= pages) s_shelf_jump_target = pages - 1;
+        return APP_REDRAW_PAGE;
+    }
+    if (ui_rect_hit(shelf_jump_go_rect(), x, y)) {
+        s_shelf_jump = false;
+        int delta = s_shelf_jump_target - ctx->leaf;
+        if (!delta) return APP_REDRAW_PAGE;
+        (void)shelf_turn_page(ctx, delta);
+        return APP_REDRAW_PAGE;  // 面板盖住了导航栏，整页推送 / the sheet covered the nav bar, so push the whole page
+    }
+    return APP_REDRAW_NONE;
+}
+
 static void render(app_ctx_t* ctx, uint8_t* fb) {
     lock_draw();
 #if KIIKO_BOARD_METALIO47
@@ -5319,6 +5409,7 @@ static void render(app_ctx_t* ctx, uint8_t* fb) {
     ui_nav_draw(fb, 1);
     if(s_category_menu)draw_category_menu(fb);
     if(s_sort_menu)draw_shelf_sort_menu(fb);
+    if(s_shelf_jump)draw_shelf_jump(fb);
     unlock_draw();
 }
 // 连续翻页合并信息栏，停下800ms后仅提交底部差分；书名只在进入/界面变化时更新。
@@ -5877,7 +5968,7 @@ static void free_book(void) {
     }
     s_ticket_cover_started=s_ticket_cover_done=false;
 #endif
-    s_chapter_jump_undo.valid = false;
+    s_chapter_jump_undo.valid = false; s_cloud_jump.offer = s_cloud_jump.back = false;
     s_chapter_jump_digits[0] = 0;
     flush_ticket_stats();
     e0470_page_turn_release();
@@ -6145,7 +6236,7 @@ static bool load_chapter_at(app_ctx_t* ctx, size_t chapter, size_t offset,
     s_images = loaded.images; s_image_count = loaded.image_count;
     release_page_images();
     s_chapter = chapter;
-    s_chapter_jump_undo.valid = false;
+    s_chapter_jump_undo.valid = false; s_cloud_jump.offer = s_cloud_jump.back = false;
     if (clear_toc) s_selected_toc = SIZE_MAX;
     s_chapter_lead_skip = lead_skip;
     s_chapter_lead_row_height = lead_height;
@@ -6207,6 +6298,8 @@ static void reader_apply_layout_state(void) {
     book_layout_set_reading_line_full(app_settings_book_reading_line_full());
     book_layout_set_reading_line_offset(app_settings_book_reading_line_offset());
     book_layout_set_reading_line_lr(app_settings_book_reading_line_lr());
+    book_layout_set_justify(app_settings_book_justify());
+    book_layout_set_hanging_punctuation(app_settings_book_hanging_punctuation());
     s_px = app_settings_book_px();
     if (s_px < BOOK_PX_MIN || s_px > BOOK_PX_MAX) s_px = 48;
     s_margin = app_settings_book_margin();
@@ -7898,9 +7991,11 @@ static app_redraw_t apply_reader_option(app_ctx_t* ctx, int kind) {
         app_settings_set_reader_power_turn(!app_settings_reader_power_turn());
         return APP_REDRAW_PAGE;
     }
-    if (!s_text || kind < 1 || kind > 3) return APP_REDRAW_NONE;
+    if (!s_text || kind < 1 || kind > 5) return APP_REDRAW_NONE;
     bool previous = kind == 1 ? app_settings_reader_immersive() :
-        kind == 2 ? app_settings_reader_hide_images() : app_settings_book_vertical();
+        kind == 2 ? app_settings_reader_hide_images() :
+        kind == 4 ? app_settings_book_justify() :
+        kind == 5 ? app_settings_book_hanging_punctuation() : app_settings_book_vertical();
     // 沉浸样式决定固定正文区域，工具栏显示期间修改也须重排并保留锚点。
     // Immersion defines the stable body, so changing it with tools visible also reflows at the anchor.
     // 重新开启插图时，先补齐尺寸；文件读取必须在绘制锁外。
@@ -7922,6 +8017,14 @@ static app_redraw_t apply_reader_option(app_ctx_t* ctx, int kind) {
     else if (kind == 2) {
         app_settings_set_reader_hide_images(!previous);
         book_layout_set_images_visible(previous);
+    } else if (kind == 4) {
+        // koko：左右对齐 / koko: justify
+        app_settings_set_book_justify(!previous);
+        book_layout_set_justify(!previous);
+    } else if (kind == 5) {
+        // koko：标点可溢出 / koko: hanging punctuation
+        app_settings_set_book_hanging_punctuation(!previous);
+        book_layout_set_hanging_punctuation(!previous);
     } else {
         // 竖排要重排整章：列序自右向左，页界和插图分页都跟着变。
         // Vertical setting re-typesets the chapter: column order runs right to left and both the
@@ -7946,6 +8049,12 @@ static app_redraw_t apply_reader_option(app_ctx_t* ctx, int kind) {
         else if (kind == 2) {
             app_settings_set_reader_hide_images(previous);
             book_layout_set_images_visible(!previous);
+        } else if (kind == 4) {
+            app_settings_set_book_justify(previous);
+            book_layout_set_justify(previous);
+        } else if (kind == 5) {
+            app_settings_set_book_hanging_punctuation(previous);
+            book_layout_set_hanging_punctuation(previous);
         } else {
             app_settings_set_book_vertical(previous);
             book_layout_set_vertical(previous);
@@ -9256,6 +9365,13 @@ static app_redraw_t action_at(app_ctx_t* ctx, uint16_t x, uint16_t y) {
     }
 
     if (s_view == SHELF) {
+        if (s_shelf_jump) return shelf_jump_tap(ctx, x, y);
+        // koko：点页码打开跳页面板（只有一页时不开）。/ koko: tapping the page number opens the jump sheet.
+        if (leaves() > 1 && !s_category_menu && !s_sort_menu && ui_rect_hit(shelf_page_label_rect(ctx->leaf, leaves()), x, y)) {
+            s_shelf_jump = true;
+            s_shelf_jump_target = ctx->leaf;
+            return APP_REDRAW_PAGE;
+        }
         if (s_view == SHELF) {
             int tab = ui_nav_hit(x, y);
             if (tab >= 0) { ui_nav_request(ctx, tab); return APP_REDRAW_NONE; }
@@ -9334,6 +9450,8 @@ static void on_enter(app_ctx_t* ctx) {
     while (ble_pt_pop_raw(&old_raw)) {}
     // koko：回到已打开的书时重新载入它的逐书设置。/ koko: reload the open book's profile on re-entry.
     if (s_text && s_path[0]) (void)app_settings_book_profile_open(s_path);
+    book_layout_set_justify(app_settings_book_justify());
+    book_layout_set_hanging_punctuation(app_settings_book_hanging_punctuation());
     book_layout_set_spacing(app_settings_book_line_spacing(), app_settings_book_paragraph_spacing());
     book_layout_set_vertical_balance(true);
     book_layout_set_images_visible(!app_settings_reader_hide_images());
@@ -9458,6 +9576,7 @@ static void on_enter(app_ctx_t* ctx) {
 
 }
 static void book_on_exit(app_ctx_t* ctx) {
+    s_shelf_jump = false;
     // koko：离开书架/阅读页时回到全局设置，别的页面看到的是全局值。/ koko: other pages see globals after leaving.
     app_settings_book_profile_close();
     s_editor_from_bulk=false;
@@ -9726,6 +9845,27 @@ static app_redraw_t reader_chapter_jump_gesture(app_ctx_t *ctx,const ui_gesture_
             if(start>=0&&start==reader_chapter_jump_hit(ev->x,ev->y))
                 return reader_chapter_jump_action(ctx,ev->x0,ev->y0);
         }
+        return APP_REDRAW_NONE;
+    }
+    if(reader_cloud_card_visible()&&ev->type==UI_GESTURE_TAP&&ui_rect_hit(reader_cloud_card_rect(),ev->x0,ev->y0)){
+        *handled=true;
+        bool go=ui_rect_hit(reader_cloud_go_rect(),ev->x0,ev->y0),stay=ui_rect_hit(reader_cloud_stay_rect(),ev->x0,ev->y0);
+        if(go&&s_cloud_jump.offer){
+            size_t before_chapter=s_chapter,before_offset=reader_saved_offset(s_page);
+            s_cloud_jump.offer=false;
+            if(s_cloud_jump.chapter<book_chapter_count()&&load_chapter(ctx,s_cloud_jump.chapter,0,false)){
+                save_progress();
+                s_cloud_jump.back=true;s_cloud_jump.back_chapter=before_chapter;s_cloud_jump.back_offset=before_offset;
+                s_cloud_jump.until_ms=ctx->now_ms+8000;
+            }
+            return APP_REDRAW_PAGE;
+        }
+        if(go&&s_cloud_jump.back){
+            s_cloud_jump.back=false;
+            if(load_chapter(ctx,s_cloud_jump.back_chapter,s_cloud_jump.back_offset,false))save_progress();
+            return APP_REDRAW_PAGE;
+        }
+        if(stay){s_cloud_jump.offer=s_cloud_jump.back=false;invalidate_prep();return APP_REDRAW_PAGE;}
         return APP_REDRAW_NONE;
     }
     if(reader_chapter_undo_visible()&&ev->type==UI_GESTURE_TAP&&
@@ -10549,16 +10689,21 @@ static app_redraw_t on_tick(app_ctx_t* ctx) {
     // The font switch's re-typeset happens here: the touch callback runs too deep, and laying out a
     // chapter from there overran the main task stack (measured).
     {
-        // koko：Readest 云端进度更靠后时跳到那一章。/ koko: jump to the cloud chapter when Readest is further ahead.
+        // koko：Readest 手机进度更靠后时先弹出询问，不自动跳。/ koko: offer the further-ahead phone position instead of auto-jumping.
         readest_progress_t cloud;
         if (readest_sync_progress_take(&cloud) && s_text && s_view == READING && !strcmp(cloud.path, s_path) &&
             cloud.chapter > (int)s_chapter && (size_t)cloud.chapter < book_chapter_count()) {
-            if (load_chapter(ctx, (size_t)cloud.chapter, 0, false)) {
-                save_progress();
-                snprintf(s_reader_notice, sizeof(s_reader_notice), "已跳到 Readest 進度（%d%%）", cloud.pct);
-                s_reader_notice_until = ctx->now_ms + 2500;
-                return APP_REDRAW_PAGE;
-            }
+            s_cloud_jump.offer = true; s_cloud_jump.back = false;
+            s_cloud_jump.chapter = (size_t)cloud.chapter; s_cloud_jump.pct = cloud.pct;
+            s_cloud_jump.until_ms = ctx->now_ms + 15000;
+            invalidate_prep();
+            return APP_REDRAW_PAGE;
+        }
+        if ((s_cloud_jump.offer || s_cloud_jump.back) && ctx->now_ms >= s_cloud_jump.until_ms) {
+            bool visible = reader_cloud_card_visible();
+            s_cloud_jump.offer = s_cloud_jump.back = false;
+            invalidate_prep();
+            if (visible) return APP_REDRAW_PAGE;
         }
     }
     if (s_profile_reload_pending) {

@@ -123,6 +123,19 @@ static esp_err_t flash_root(book_store_root_t* out) {
     return err;
 }
 
+// koko：用户在设置里两次确认后才调用：格式化内置存储（书籍与阅读进度全部清空），调用方随后重启。
+// koko: only after the user confirms twice in settings: format internal storage (books and progress), then the caller restarts.
+esp_err_t book_store_initialize_flash(void) {
+    esp_err_t err = esp_vfs_fat_spiflash_format_rw_wl("/flash", "storage");
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "flash initialize: %s", esp_err_to_name(err));
+        return err;
+    }
+    ESP_LOGI(TAG, "internal storage initialized by user");
+    book_store_notify_changed();
+    return ESP_OK;
+}
+
 esp_err_t book_store_prepare_flash(void) {
     return flash_mount(false);
 }

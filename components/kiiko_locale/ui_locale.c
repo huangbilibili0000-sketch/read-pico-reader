@@ -131,6 +131,26 @@ static const char *hant(const char *text){
 }
 #endif
 
+// koko：把 RAM 里的简体字逐字转繁体（输入法候选用）；非繁体模式不动。
+// koko: convert simplified characters in a RAM buffer in place (IME candidates); untouched outside Traditional mode.
+void ui_locale_hant_inplace(char *text){
+#ifdef ESP_PLATFORM
+    if(!text||ui_locale_english()||!ui_locale_traditional())return;
+    size_t length=strlen(text);
+    for(size_t i=0;i+2<length;){
+        unsigned char *p=(unsigned char*)text+i;
+        if((p[0]&0xf0)==0xe0&&(p[1]&0xc0)==0x80&&(p[2]&0xc0)==0x80){
+            uint16_t cp=(uint16_t)(((p[0]&0x0f)<<12)|((p[1]&0x3f)<<6)|(p[2]&0x3f));
+            uint16_t to=hant_char(cp);
+            if(to!=cp&&to>=0x800){p[0]=(unsigned char)(0xe0|(to>>12));p[1]=(unsigned char)(0x80|((to>>6)&0x3f));p[2]=(unsigned char)(0x80|(to&0x3f));}
+            i+=3;
+        }else i+=p[0]<0x80?1:(p[0]<0xe0?2:(p[0]<0xf0?3:4));
+    }
+#else
+    (void)text;
+#endif
+}
+
 const char *ui_tr(const char *text){
     if(!text)return text;
     bool english=ui_locale_english();

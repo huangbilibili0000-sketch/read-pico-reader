@@ -24,6 +24,22 @@ OUT = ROOT / 'components/kiiko_locale/ui_locale_hant.inc'
 CHAR_PREFER = {'台': '台', '里': '裡', '只': '只', '干': '干', '系': '系', '准': '准', '杰': '傑',
                '么': '麼', '征': '徵', '历': '歷', '松': '鬆', '借': '借', '于': '於', '佣': '傭',
                '钟': '鐘', '后': '後', '复': '複', '发': '發', '面': '面', '范': '範', '划': '劃'}
+# 台湾界面用语（与 koko45 一致的词表，先于逐字转换整词替换）。/ Taiwan UI vocabulary (koko45 word table), replaced before per-character conversion.
+TW_WORDS = {
+    '字体文件': '字型檔案', '文件名': '檔名', '文件夹': '資料夾', '服务器': '伺服器', '状态栏': '狀態列',
+    '触摸屏': '觸控式螢幕', '重命名': '重新命名', '串口': '序列埠', '代码': '程式碼', '传感': '感測',
+    '信号': '訊號', '信息': '資訊', '信道': '通道', '兼容': '相容', '内存': '記憶體', '内置': '內建',
+    '创建': '建立', '加载': '載入', '发送': '傳送', '呼出': '叫出', '固件': '韌體', '图标': '圖示',
+    '在线': '線上', '壁纸': '桌布', '复制': '複製', '字体': '字型', '字符': '字元', '字节': '位元組',
+    '存储': '儲存', '密钥': '金鑰', '导入': '匯入', '导出': '匯出', '屏幕': '螢幕', '干净': '乾淨',
+    '性能': '效能', '总线': '匯流排', '打印': '列印', '打开': '開啟', '扩展': '擴充', '指针': '指標',
+    '搜索': '搜尋', '支持': '支援', '数据': '資料', '文件': '檔案', '查找': '查詢', '查看': '檢視',
+    '添加': '新增', '点击': '點選', '界面': '介面', '登录': '登入', '硬件': '硬體', '磁盘': '磁碟',
+    '社区': '社群', '组件': '元件', '绑定': '繫結', '缓存': '快取', '缩进': '縮排', '网络': '網路',
+    '脚注': '腳註', '芯片': '晶片', '菜单': '選單', '表盘': '錶盤', '触摸': '觸控', '设备': '裝置',
+    '设置': '設定', '调试': '除錯', '运行': '執行', '进制': '進位制', '连接': '連線', '采样': '取樣',
+    '链接': '連結', '闹钟': '鬧鐘', '队列': '佇列', '默认': '預設', '寄存器': '暫存器', '意大利': '義大利',
+}
 # 台湾常用写法的整体修正。/ Whole-output fixes toward common Taiwan usage.
 OUTPUT_FIX = [('臺', '台'), ('瞭解', '了解'), ('後臺', '後台')]
 
@@ -74,7 +90,25 @@ def main():
     def by_char(s):
         return ''.join(char_one(c) for c in s)
 
+    words = sorted(TW_WORDS, key=len, reverse=True)
+
     def opencc(s):
+        # 先整词替换台湾用语，其余片段再走 OpenCC。/ Replace Taiwan vocabulary first; other runs go through OpenCC.
+        pieces, i, run = [], 0, ''
+        while i < len(s):
+            for w in words:
+                if s.startswith(w, i):
+                    if run:
+                        pieces.append(opencc_run(run)); run = ''
+                    pieces.append(TW_WORDS[w]); i += len(w)
+                    break
+            else:
+                run += s[i]; i += 1
+        if run:
+            pieces.append(opencc_run(run))
+        return ''.join(pieces)
+
+    def opencc_run(s):
         out, i = [], 0
         while i < len(s):
             for n in range(min(longest, len(s) - i), 1, -1):
@@ -114,7 +148,7 @@ def main():
         if '\\' in raw or '\n' in raw:
             continue
         want = opencc(raw)
-        if want != runtime(raw) and len(want.encode()) == len(raw.encode()):
+        if want != runtime(raw):
             overrides[raw] = want
 
     def c_string(s):

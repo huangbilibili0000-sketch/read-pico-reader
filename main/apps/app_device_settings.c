@@ -169,6 +169,9 @@ static int settings_nav_hit(uint16_t x,uint16_t y) {
 }
 
 static bool s_reset_confirm, s_reset_pending;
+// koko：初始化内置存储（清空内置书籍与阅读进度后重启）。/ koko: initialize internal storage (erase built-in books/progress, then restart).
+static bool s_flash_confirm, s_flash_pending;
+static int64_t s_flash_restart_ms;
 static char s_reset_notice[96];
 static ui_pinpad_t s_pinpad;
 static lock_pin_flow_t s_pinflow;
@@ -1255,10 +1258,12 @@ static void render_content(app_ctx_t *ctx, uint8_t *fb) {
             "重置系统偏好、资料卡、WiFi、蓝牙配对和锁屏密码。",EPD_DRAW_ALIGN_LEFT,false);
         ui_text_box(fb,(EpdRect){54,450,576,170},23,
             "保留书籍、字体、图片、阅读记录和硬件校准。",EPD_DRAW_ALIGN_LEFT,false);
-        if(s_reset_confirm)ui_text_box(fb,(EpdRect){54,645,576,80},23,"确认后将恢复默认设置并重启。",EPD_DRAW_ALIGN_LEFT,false);
-        if(s_reset_notice[0])ui_text_box(fb,(EpdRect){54,735,576,90},21,s_reset_notice,EPD_DRAW_ALIGN_LEFT,false);
-        ui_draw_button(fb,(EpdRect){54,850,576,78},s_reset_pending?"正在恢复…":s_reset_confirm?"确认恢复并重启":"恢复出厂设置",true);
-        ui_draw_button(fb,(EpdRect){54,950,576,78},"取消",false);
+        if(s_reset_confirm)ui_text_box(fb,(EpdRect){54,620,576,60},23,"确认后将恢复默认设置并重启。",EPD_DRAW_ALIGN_LEFT,false);
+        if(s_flash_confirm)ui_text_box(fb,(EpdRect){54,620,576,60},23,"将清空内置存储里的书和阅读进度，再点一次确认",EPD_DRAW_ALIGN_LEFT,false);
+        if(s_reset_notice[0])ui_text_box(fb,(EpdRect){54,686,576,90},21,s_reset_notice,EPD_DRAW_ALIGN_LEFT,false);
+        ui_draw_button(fb,(EpdRect){54,790,576,72},s_reset_pending?"正在恢复…":s_reset_confirm?"确认恢复并重启":"恢复出厂设置",true);
+        ui_draw_button(fb,(EpdRect){54,880,576,72},s_flash_pending?"正在初始化…":s_flash_confirm?"确认清空并初始化":"初始化内置存储",false);
+        ui_draw_button(fb,(EpdRect){54,980,576,72},"取消",false);
         settings_navigation(fb);return;
     }
 
@@ -2540,6 +2545,7 @@ static app_redraw_t on_tick(app_ctx_t *ctx) {
             return APP_REDRAW_DONE;
         }
     }
+    if(s_flash_restart_ms && ctx->now_ms >= s_flash_restart_ms) { esp_restart(); return APP_REDRAW_NONE; }
     if(s_reset_pending && s_page==SETTINGS_FACTORY_RESET)return reset_tick();
     if (s_page == SETTINGS_PIN_ENTRY) return pin_setup_tick(ctx);
 #if KIIKO_BOARD_METALIO47
@@ -2774,16 +2780,30 @@ static app_redraw_t scroll_gesture(const ui_gesture_event_t *ev, int *offset, in
 }
 
 static app_redraw_t reset_gesture(app_ctx_t *ctx,const ui_gesture_event_t *ev) {
-    if(ev->type!=UI_GESTURE_TAP || s_reset_pending)return APP_REDRAW_NONE;
+    if(ev->type!=UI_GESTURE_TAP || s_reset_pending || s_flash_pending)return APP_REDRAW_NONE;
     int tab=settings_nav_hit(ev->x0,ev->y0);
-    if(tab>=0){s_reset_confirm=false;ui_nav_request(ctx,tab);return APP_REDRAW_NONE;}
-    if((ev->y0<190 && ev->x0<170)||ui_rect_hit((EpdRect){54,950,576,78},ev->x0,ev->y0)) {
-        s_reset_confirm=false;s_page=SETTINGS_MAIN;return APP_REDRAW_PAGE;
+    if(tab>=0){s_reset_confirm=s_flash_confirm=false;ui_nav_request(ctx,tab);return APP_REDRAW_NONE;}
+    if((ev->y0<190 && ev->x0<170)||ui_rect_hit((EpdRect){54,980,576,72},ev->x0,ev->y0)) {
+        s_reset_confirm=s_flash_confirm=false;s_page=SETTINGS_MAIN;return APP_REDRAW_PAGE;
     }
-    if(ui_rect_hit((EpdRect){54,850,576,78},ev->x0,ev->y0)) {
-        s_reset_notice[0]=0;
+    if(ui_rect_hit((EpdRect){54,790,576,72},ev->x0,ev->y0)) {
+        s_reset_notice[0]=0;s_flash_confirm=false;
         if(s_reset_confirm)s_reset_pending=true;
         else s_reset_confirm=true;
+        return APP_REDRAW_PAGE;
+    }
+    if(ui_rect_hit((EpdRect){54,880,576,72},ev->x0,ev->y0)) {
+        s_reset_notice[0]=0;s_reset_confirm=false;
+        if(!s_flash_confirm){s_flash_confirm=true;return APP_REDRAW_PAGE;}
+        s_flash_pending=true;
+        esp_err_t err=book_store_initialize_flash();
+        if(err==ESP_OK){
+            snprintf(s_reset_notice,sizeof(s_reset_notice),"%s","内置存储已初始化，正在重新启动…");
+            s_flash_restart_ms = ctx->now_ms + 1500;
+        }else{
+            s_flash_pending=s_flash_confirm=false;
+            snprintf(s_reset_notice,sizeof(s_reset_notice),"%s","初始化失败，请稍后重试");
+        }
         return APP_REDRAW_PAGE;
     }
     return APP_REDRAW_NONE;
@@ -3485,7 +3505,7 @@ static app_redraw_t on_gesture(app_ctx_t *ctx, const ui_gesture_event_t *ev) {
         if(row==1){s_page=SETTINGS_SD_RECOVERY;s_sd_notice[0]=0;return APP_REDRAW_PAGE;}
         if(row>1)--row;
 #endif
-        if(row==4) {s_page=SETTINGS_FACTORY_RESET;s_reset_confirm=s_reset_pending=false;s_reset_notice[0]=0;}
+        if(row==4) {s_page=SETTINGS_FACTORY_RESET;s_reset_confirm=s_reset_pending=s_flash_confirm=s_flash_pending=false;s_reset_notice[0]=0;}
         else if(row==0)upgrade_open();
         else if(row==1){s_page=SETTINGS_CONFIG;s_config_confirm=false;s_notice[0]=0;}
         else if(row==2){

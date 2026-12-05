@@ -25,6 +25,8 @@
 
 static char s_path[PICO_BOOT_PATH_MAX], s_message[128];
 static bool s_confirm, s_removed;
+// koko：只清除恢复记录（不删书）。/ koko: clear the recovery record only, keeping the book.
+static bool s_clear_confirm, s_cleared;
 static void fit(char *text, int width) {
     while (*text && ui_text_fixed_width_px(ui_text_effective_px(27), text) > width) {
         size_t n = strlen(text) - 1;
@@ -42,20 +44,27 @@ static void render(app_ctx_t *ctx, uint8_t *fb) {
     EpdRect card = {36, 244, 612, 320};
     ui_fill_round_rect(fb, card, 24, 0xf0);
     ui_draw_round_rect(fb, card, 24, 0x38);
-    ui_text(fb, 58, 270, 30, s_removed ? "书籍已删除" : s_confirm ? "确认删除这本书？" : "上次打开此书时中断", EPD_DRAW_ALIGN_LEFT, false);
+    ui_text(fb, 58, 270, 30, s_cleared ? "恢复记录已清除" : s_removed ? "书籍已删除" : s_clear_confirm ? "确认清除恢复记录？" :
+            s_confirm ? "确认删除这本书？" : "上次打开此书时中断", EPD_DRAW_ALIGN_LEFT, false);
     const char *name = strrchr(s_path, '/');
     char label[288]; snprintf(label, sizeof(label), "%s", name ? name + 1 : s_path);
     fit(label, 560);
     ui_text(fb, 58, 345, 27, label, EPD_DRAW_ALIGN_LEFT, false);
-    ui_text(fb, 58, 423, 24, s_confirm ? "删除后需要重新导入这本书。" : "可能是开书时断电或解析异常。", EPD_DRAW_ALIGN_LEFT, false);
-    ui_text(fb, 58, 482, 24, s_confirm ? "其他书籍和设置会保留。" : "已停止自动重试，可先返回首页。", EPD_DRAW_ALIGN_LEFT, false);
+    ui_text(fb, 58, 423, 24, s_clear_confirm ? "书籍缓存和阅读进度会保留。" : s_confirm ? "删除后需要重新导入这本书。" : "可能是开书时断电或解析异常。", EPD_DRAW_ALIGN_LEFT, false);
+    ui_text(fb, 58, 482, 24, s_clear_confirm ? "下次开机不再提示这本书。" : s_confirm ? "其他书籍和设置会保留。" : "已停止自动重试，可先返回首页。", EPD_DRAW_ALIGN_LEFT, false);
     if (s_message[0]) ui_text(fb, 58, 609, 24, s_message, EPD_DRAW_ALIGN_LEFT, false);
     EpdRect back = {36, 710, 612, 82}, remove = {36, 820, 612, 82};
     ui_fill_round_rect(fb, back, 20, 0xf0); ui_draw_round_rect(fb, back, 20, 0x38);
-    ui_text_vc(fb, 342, 751, 28, s_confirm ? "取消删除" : "返回首页", EPD_DRAW_ALIGN_CENTER, false);
-    if (!s_removed) {
+    ui_text_vc(fb, 342, 751, 28, s_clear_confirm ? "取消" : s_confirm ? "取消删除" : "返回首页", EPD_DRAW_ALIGN_CENTER, false);
+    if (!s_removed && !s_cleared && !s_clear_confirm) {
         ui_fill_round_rect(fb, remove, 20, UI_GRAY_BLACK);
         ui_text_vc(fb, 342, 861, 28, s_confirm ? "确认删除" : "删除这本书", EPD_DRAW_ALIGN_CENTER, true);
+    }
+    if (!s_removed && !s_cleared && !s_confirm) {
+        EpdRect clear = {36, 930, 612, 82};
+        if (s_clear_confirm) ui_fill_round_rect(fb, clear, 20, UI_GRAY_BLACK);
+        else { ui_fill_round_rect(fb, clear, 20, 0xf0); ui_draw_round_rect(fb, clear, 20, 0x38); }
+        ui_text_vc(fb, 342, 971, 28, s_clear_confirm ? "确认清除" : "清除恢复记录", EPD_DRAW_ALIGN_CENTER, s_clear_confirm);
     }
     ui_nav_draw(fb, 0);
 }
@@ -101,7 +110,7 @@ static esp_err_t delete_book(void) {
 }
 static void on_enter(app_ctx_t *ctx) {
     (void)ctx;
-    s_confirm = s_removed = false;
+    s_confirm = s_removed = s_clear_confirm = s_cleared = false;
     s_message[0] = 0;
     if (!pico_boot_interrupted_book(s_path, sizeof(s_path))) s_path[0] = 0;
 }
@@ -115,10 +124,18 @@ static app_redraw_t on_gesture(app_ctx_t *ctx, const ui_gesture_event_t *ev) {
     if (tab >= 0) { ui_nav_request(ctx, tab); return APP_REDRAW_NONE; }
     if (ui_rect_hit((EpdRect){26, 82, 64, 64}, ev->x0, ev->y0) ||
         ui_rect_hit((EpdRect){36, 710, 612, 82}, ev->x0, ev->y0)) {
-        if (s_confirm) { s_confirm = false; return APP_REDRAW_PAGE; }
+        if (s_confirm || s_clear_confirm) { s_confirm = s_clear_confirm = false; return APP_REDRAW_PAGE; }
         ctx->request_app = app_home_page(); return APP_REDRAW_NONE;
     }
-    if (!s_removed && ui_rect_hit((EpdRect){36, 820, 612, 82}, ev->x0, ev->y0)) {
+    if (!s_removed && !s_cleared && !s_confirm && ui_rect_hit((EpdRect){36, 930, 612, 82}, ev->x0, ev->y0)) {
+        if (!s_clear_confirm) { s_clear_confirm = true; return APP_REDRAW_PAGE; }
+        pico_boot_forget_interrupted_book();
+        s_clear_confirm = false;
+        s_cleared = true;
+        snprintf(s_message, sizeof(s_message), "%s", "恢复记录已清除，可返回首页");
+        return APP_REDRAW_PAGE;
+    }
+    if (!s_removed && !s_cleared && !s_clear_confirm && ui_rect_hit((EpdRect){36, 820, 612, 82}, ev->x0, ev->y0)) {
         if (!s_confirm) { s_confirm = true; return APP_REDRAW_PAGE; }
         esp_err_t err = delete_book();
         snprintf(s_message, sizeof(s_message), "%s", err == ESP_OK ? "已删除，可返回首页" :

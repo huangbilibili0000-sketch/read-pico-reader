@@ -16,7 +16,7 @@
     X(s_reader_default_fullscreen) X(s_reader_equal_margins) X(s_reader_hide_images) X(s_book_fonts) \
     X(s_book_vertical) X(s_book_tracking) X(s_book_reading_line) X(s_book_rule_offset) X(s_book_rule_lr) \
     X(s_book_rule_full) X(s_book_rule_saved) X(s_book_indent) X(s_book_indent_adjust) \
-    X(s_book_heading_style) X(s_book_heading_align) X(s_book_heading_size) X(s_font)
+    X(s_book_heading_style) X(s_book_heading_align) X(s_book_heading_size) X(s_font) X(s_book_justify) X(s_book_hang)
 
 #define BOOK_PROFILE_SIZE_OF(v) + sizeof(v)
 enum { BOOK_PROFILE_BYTES = 0 BOOK_PROFILE_FIELDS(BOOK_PROFILE_SIZE_OF) };

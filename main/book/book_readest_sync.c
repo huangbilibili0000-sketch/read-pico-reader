@@ -100,6 +100,13 @@ static int s_active_index = -1;
 static char s_http_error[96];
 static bool s_http_put;  // koko：进度上传用 PUT / koko: progress upload uses PUT
 static char s_download_error[96];
+// koko：书库搜索词（空为全部）；下载完成的路径交给主线程加入书架。
+// koko: catalog search text (empty lists everything); finished downloads go to the main thread for shelving.
+static char s_query[64];
+#define READEST_IMPORTED_MAX 4
+static char s_imported[READEST_IMPORTED_MAX][BOOK_STORE_PATH_MAX + 200];
+static unsigned s_imported_head, s_imported_tail;
+#define READEST_SUBDIR "/Readest"
 
 /* ---- 状态发布 / status publishing ---- */
 static void publish(readest_sync_state_t state, const char* message) {
@@ -456,12 +463,15 @@ static bool books_alloc(void) {
     return s_books != NULL;
 }
 
-static bool target_path(const char* title, char* out, size_t cap) {
+// koko：Readest 的书放在书籍目录下的 Readest 子文件夹；旧版直接放在根目录。
+// koko: Readest books live in a Readest subfolder of the book root; older builds used the root itself.
+static bool target_path_in(const char* title, bool legacy, char* out, size_t cap) {
     char name[160];
     readest_safe_file_name(title, name, sizeof(name));
-    int n = snprintf(out, cap, "%s/%s", s_state.root, name);
+    int n = snprintf(out, cap, "%s%s/%s", s_state.root, legacy ? "" : READEST_SUBDIR, name);
     return n > 0 && (size_t)n < cap;
 }
+static bool target_path(const char* title, char* out, size_t cap) { return target_path_in(title, false, out, cap); }
 
 static bool file_exists(const char* path) {
     struct stat st;
@@ -484,8 +494,15 @@ static void list_books(int page) {
         publish(READEST_SYNC_FAILED, "内存不足");
         return;
     }
-    char url[160];
-    snprintf(url, sizeof(url), READEST_BASE_URL READEST_BOOKS_PATH "?page=%d&per_page=%d", page, READEST_PER_PAGE);
+    char url[400], query[200] = "";
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (s_query[0]) {
+        char encoded[192];
+        readest_url_encode_query(s_query, encoded, sizeof(encoded));
+        snprintf(query, sizeof(query), "&q=%s", encoded);
+    }
+    xSemaphoreGive(s_lock);
+    snprintf(url, sizeof(url), READEST_BASE_URL READEST_BOOKS_PATH "?page=%d&per_page=%d%s", page, READEST_PER_PAGE, query);
     int status = 0;
     bool ok = http_request(url, NULL, true, response, READEST_LIST_RESPONSE_MAX, &status);
     if (ok && status == 401) {
@@ -540,7 +557,8 @@ static void list_books(int page) {
     // 书架已有同名文件的标成已下载。/ Mark books whose target file already exists.
     for (int i = 0; i < count; ++i) {
         char path[BOOK_STORE_PATH_MAX + 200];
-        if (target_path(s_books[i].title, path, sizeof(path)) && file_exists(path)) {
+        if ((target_path(s_books[i].title, path, sizeof(path)) && file_exists(path)) ||
+            (target_path_in(s_books[i].title, true, path, sizeof(path)) && file_exists(path))) {
             xSemaphoreTake(s_lock, portMAX_DELAY);
             s_books[i].imported = true;
             xSemaphoreGive(s_lock);
@@ -548,6 +566,7 @@ static void list_books(int page) {
     }
     char message[96];
     if (count) snprintf(message, sizeof(message), "第 %d 页 · 点书名下载到书架", page);
+    else if (query[0]) snprintf(message, sizeof(message), "找不到符合的书");
     else snprintf(message, sizeof(message), page > 1 ? "没有更多书了" : "Readest 云端没有 EPUB");
     publish(READEST_SYNC_DONE, message);
 }
@@ -744,6 +763,11 @@ static bool download_one(int index) {
         snprintf(s_download_error, sizeof(s_download_error), "书名过长");
         goto finish;
     }
+    {
+        char dir[BOOK_STORE_PATH_MAX + 32];
+        snprintf(dir, sizeof(dir), "%s" READEST_SUBDIR, s_state.root);
+        mkdir(dir, 0777);
+    }
     unlink(target);  // 同名旧档以云端为准 / A same-name copy is replaced by the cloud file
     if (rename(temp, target) != 0) {
         unlink(temp);
@@ -751,6 +775,11 @@ static bool download_one(int index) {
         goto finish;
     }
     ok = true;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    snprintf(s_imported[s_imported_tail % READEST_IMPORTED_MAX], sizeof(s_imported[0]), "%s", target);
+    ++s_imported_tail;
+    if (s_imported_tail - s_imported_head > READEST_IMPORTED_MAX) s_imported_head = s_imported_tail - READEST_IMPORTED_MAX;
+    xSemaphoreGive(s_lock);
 finish:
     if (index >= 0 && index < s_book_count && s_books) {
         xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -1070,6 +1099,32 @@ void readest_sync_close(void) {
 }
 
 unsigned readest_sync_import_count(void) { return s_import_count; }
+
+void readest_sync_set_query(const char* query) {
+    init_once();
+    if (!s_lock) return;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    snprintf(s_query, sizeof(s_query), "%s", query ? query : "");
+    xSemaphoreGive(s_lock);
+}
+
+void readest_sync_get_query(char* out, size_t cap) {
+    if (!out || !cap) return;
+    out[0] = 0;
+    if (!s_lock) return;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    snprintf(out, cap, "%s", s_query);
+    xSemaphoreGive(s_lock);
+}
+
+bool readest_sync_take_imported(char* out, size_t cap) {
+    if (!out || !cap || !s_lock) return false;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    bool any = s_imported_head != s_imported_tail;
+    if (any) snprintf(out, cap, "%s", s_imported[s_imported_head++ % READEST_IMPORTED_MAX]);
+    xSemaphoreGive(s_lock);
+    return any;
+}
 
 esp_err_t readest_sync_progress(const char* path, int chapter, int pct, bool push_only, bool network_ready_only) {
     if (!path || !path[0] || chapter < 0) return ESP_ERR_INVALID_ARG;

@@ -127,6 +127,8 @@ static unsigned s_reading_line;
 static bool s_reading_line_full;
 static int s_reading_line_offset;
 static int s_reading_line_lr;  // koko 左右位置 / koko horizontal offset
+// koko：左右对齐、标点可溢出两个开关（默认都开，与原来行为一致）。/ koko: justify and hanging-punctuation toggles (both on by default, as before).
+static bool s_justify = true, s_hang_punct = true;
 static bool s_images_visible = true;
 // 竖排：同一套折行与禁则逻辑，只是推进方向朝下、堆叠方向朝左。
 // Vertical setting: the same wrapping and kinsoku logic, with the advance running down and the
@@ -476,6 +478,9 @@ void book_layout_set_reading_line(unsigned style) {
 void book_layout_set_reading_line_full(bool full) {
     s_reading_line_full = full;
 }
+void book_layout_set_justify(bool enabled) { s_justify = enabled; }
+void book_layout_set_hanging_punctuation(bool enabled) { s_hang_punct = enabled; }
+
 void book_layout_set_reading_line_lr(int offset_px) {
     s_reading_line_lr = offset_px < -20 ? -20 : offset_px > 20 ? 20 : offset_px;
 }
@@ -1081,10 +1086,10 @@ static bool take_line(size_t off, int advance_limit, int hang_margin, size_t* ne
                 // 竖排传 0：列底没有可悬挂的留白，标点一律回退到下一列。
                 // Vertical setting passes 0: a column has no bottom slack to hang into, so the
                 // mark always rolls back to the next column.
-                int hang = hang_margin > 4 ? *px / 3 : 0;
+                int hang = hang_margin > 4 && s_hang_punct ? *px / 3 : 0;
                 if (hang > hang_margin - 4) hang = hang_margin - 4;
                 if (hang < 0) hang = 0;
-                int squeeze = glyph_count > 1 ? (glyph_count - 1) * 3 : 0;
+                int squeeze = glyph_count > 1 && s_justify ? (glyph_count - 1) * 3 : 0;
                 if (candidate <= (int64_t)available + hang + squeeze) {
                     if (!line_append(end - visible_off, glyph, n)) return false;
                     width = candidate;
@@ -1593,6 +1598,7 @@ static void draw_vertical_column(uint8_t* fb, EpdRect rect, int left, int pitch,
     const int cell = left + (pitch - px) / 2;
     const int available = rect.height - lead;
     const size_t line_len = strlen(s_line);
+    justify = justify && s_justify;
     int y = rect.y + lead + indent;
     // 竖排里的居中与右对齐是列内的纵向对齐，和横排的行内对齐一一对应。
     // Centering and end alignment in vertical setting line the column up vertically, mirroring
@@ -1844,10 +1850,10 @@ void book_layout_draw_page(uint8_t* fb, size_t page, EpdRect rect, int px) {
                 (line_block && next >= line_block->offset + line_block->len);
             // 完整正文行对齐到统一右边界；悬挂标点最多使用少量右侧留白。
             // Justify complete body lines; a hanging closer may use a small part of the right margin.
-            const bool fitted = !heading && !align && (!final_line || line_width > available);
+            const bool fitted = s_justify && !heading && !align && (!final_line || line_width > available);
             int line_extent = line_width > 0 ? line_width : 0;
             if (fitted) {
-                int hang = s_rect.x > 4 ? line_px / 3 : 0;
+                int hang = s_rect.x > 4 && s_hang_punct ? line_px / 3 : 0;
                 if (hang > s_rect.x - 4) hang = s_rect.x - 4;
                 line_extent = line_width > available ? available + hang : available;
             }

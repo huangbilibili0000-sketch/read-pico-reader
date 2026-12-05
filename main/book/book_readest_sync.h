@@ -79,6 +79,12 @@ void readest_sync_close(void);
 /// 本轮下载完成的次数；界面据此通知书架重扫。/ Import counter for shelf rescans.
 unsigned readest_sync_import_count(void);
 
+/// koko：书库搜索词，空字符串为全部；下次 readest_sync_start 生效。/ koko: catalog search text (empty = all), used by the next start.
+void readest_sync_set_query(const char* query);
+void readest_sync_get_query(char* out, size_t cap);
+/// koko：取出一本刚下载完成的书的路径（主线程据此加入书架）。/ koko: take one freshly downloaded path for shelving on the main thread.
+bool readest_sync_take_imported(char* out, size_t cap);
+
 /// koko：云端更靠后的阅读进度，交给主线程应用。/ koko: a further-ahead cloud position for the main thread to apply.
 typedef struct {
     bool ready;

@@ -47,6 +47,117 @@ static bool s_delete_hold;
 static EpdRect s_delete_area;
 static int s_delete_top;
 static int64_t s_delete_next_ms, s_delete_last_ms;
+// koko：注音（大千排列）。注音按音节转成拼音再查词，候选在繁体界面逐字转繁体。
+// koko: Zhuyin (Dachen layout). Each syllable maps to Pinyin for lookup; candidates convert to Traditional in the Traditional UI.
+typedef struct { const char *label, *pinyin; uint8_t kind; } zy_symbol_t; // kind: 0 initial, 1 medial, 2 final, 3 tone
+static const zy_symbol_t s_zy_symbols[] = {
+    {"ㄅ","b",0},{"ㄉ","d",0},{"ˇ","",3},{"ˋ","",3},{"ㄓ","zh",0},{"ˊ","",3},{"˙","",3},{"ㄚ","a",2},{"ㄞ","ai",2},{"ㄢ","an",2},{"ㄦ","er",2},
+    {"ㄆ","p",0},{"ㄊ","t",0},{"ㄍ","g",0},{"ㄐ","j",0},{"ㄔ","ch",0},{"ㄗ","z",0},{"ㄧ","i",1},{"ㄛ","o",2},{"ㄟ","ei",2},{"ㄣ","en",2},
+    {"ㄇ","m",0},{"ㄋ","n",0},{"ㄎ","k",0},{"ㄑ","q",0},{"ㄕ","sh",0},{"ㄘ","c",0},{"ㄨ","u",1},{"ㄜ","e",2},{"ㄠ","ao",2},{"ㄤ","ang",2},
+    {"ㄈ","f",0},{"ㄌ","l",0},{"ㄏ","h",0},{"ㄒ","x",0},{"ㄖ","r",0},{"ㄙ","s",0},{"ㄩ","v",1},{"ㄝ","e",2},{"ㄡ","ou",2},{"ㄥ","eng",2},
+};
+static const uint8_t s_zy_row_start[] = {0, 11, 21, 31, 41};
+enum { ZY_MAX = 40, ZY_KEY_W = 52, ZY_PITCH = 57, ZY_ROW_Y = 180, ZY_ROW_PITCH = 56, ZY_KEY_H = 50 };
+static bool s_zhuyin;
+static uint8_t s_zy[ZY_MAX], s_zy_len;
+static unsigned s_zy_rev;
+static uint8_t s_zy_syl_end[ZY_MAX], s_zy_syl_raw[ZY_MAX], s_zy_syl_count;
+static bool zy_available(void) {
+#ifdef ESP_PLATFORM
+    return !s_ascii && ui_locale_traditional() && !ui_locale_english();
+#else
+    return false;
+#endif
+}
+static bool zy_layout(void) { return s_zhuyin && s_chinese && !s_panel; }
+static EpdRect zy_key_rect(int row, int col, int top) {
+    return (EpdRect){24 + col * ZY_PITCH, ZY_ROW_Y + row * ZY_ROW_PITCH + top, ZY_KEY_W, ZY_KEY_H};
+}
+static EpdRect zy_delete_rect(int top) { return zy_key_rect(3, 10, top); }
+static void zy_compose(int ini, int med, int fin, char *out, size_t cap) {
+    const char *i = ini >= 0 ? s_zy_symbols[ini].pinyin : "";
+    const char *f = fin >= 0 ? s_zy_symbols[fin].pinyin : "";
+    const char *m = med >= 0 ? s_zy_symbols[med].pinyin : "";
+    bool has_i = ini >= 0;
+    out[0] = 0;
+    if (med < 0) {
+        if (fin < 0) {
+            bool buzz = has_i && (!strcmp(i, "zh") || !strcmp(i, "ch") || !strcmp(i, "sh") || !strcmp(i, "r") || !strcmp(i, "z") || !strcmp(i, "c") || !strcmp(i, "s"));
+            snprintf(out, cap, "%s%s", i, buzz ? "i" : "");
+        } else snprintf(out, cap, "%s%s", i, f);
+        return;
+    }
+    if (m[0] == 'i') {
+        static const char *const with_i[][3] = {{"",  "i",  "yi"}, {"a","ia","ya"}, {"o","io","yo"}, {"e","ie","ye"}, {"ai","iai","yai"},
+            {"ao","iao","yao"}, {"ou","iu","you"}, {"an","ian","yan"}, {"en","in","yin"}, {"ang","iang","yang"}, {"eng","ing","ying"}, {"ei","i","yi"}, {"er","i","yi"}};
+        for (size_t k = 0; k < sizeof(with_i) / sizeof(with_i[0]); ++k) if (!strcmp(with_i[k][0], f)) {
+            snprintf(out, cap, "%s%s", i, has_i ? with_i[k][1] : with_i[k][2]); return;
+        }
+    } else if (m[0] == 'u') {
+        static const char *const with_u[][3] = {{"","u","wu"}, {"a","ua","wa"}, {"o","uo","wo"}, {"ai","uai","wai"}, {"ei","ui","wei"},
+            {"an","uan","wan"}, {"en","un","wen"}, {"ang","uang","wang"}, {"eng","ong","weng"}, {"e","uo","wo"}, {"ao","u","wu"}, {"ou","u","wu"}, {"er","u","wu"}};
+        for (size_t k = 0; k < sizeof(with_u) / sizeof(with_u[0]); ++k) if (!strcmp(with_u[k][0], f)) {
+            snprintf(out, cap, "%s%s", i, has_i ? with_u[k][1] : with_u[k][2]); return;
+        }
+    } else {
+        // ㄩ：ㄐㄑㄒ后写作 u，ㄋㄌ后写作 v。/ ü is written u after j/q/x and v after n/l.
+        bool jqx = has_i && (i[0] == 'j' || i[0] == 'q' || i[0] == 'x');
+        const char *v = !has_i ? "yu" : jqx ? "u" : "v";
+        if (!strcmp(f, "eng")) snprintf(out, cap, "%s%s", i, has_i ? "iong" : "yong");
+        else if (!strcmp(f, "en")) snprintf(out, cap, "%s%sn", i, v);
+        else if (!strcmp(f, "an")) snprintf(out, cap, "%s%san", i, v);
+        else if (!strcmp(f, "e")) snprintf(out, cap, "%s%se", i, v);
+        else snprintf(out, cap, "%s%s", i, v);
+    }
+}
+// 逐音节把注音拼成拼音，并记录每个音节的注音终点和拼音终点，供选词后删去已用注音。
+// Build Pinyin per syllable, recording each syllable's Zhuyin and Pinyin end so committed input can be dropped.
+static bool zy_build(void) {
+    char raw[UI_IME_RAW_MAX + 1] = {0}; size_t used = 0;
+    int ini = -1, med = -1, fin = -1; bool open = false;
+    s_zy_syl_count = 0;
+    for (size_t k = 0; k <= s_zy_len; ++k) {
+        int sym = k < s_zy_len ? s_zy[k] : -1, kind = sym >= 0 ? s_zy_symbols[sym].kind : -1;
+        bool close = sym < 0 || (open && (kind == 0 || (kind == 1 && (med >= 0 || fin >= 0)) || (kind == 2 && fin >= 0)));
+        if (close && open) {
+            char part[12]; zy_compose(ini, med, fin, part, sizeof(part));
+            size_t n = strlen(part);
+            if (used + n > UI_IME_RAW_MAX) return false;
+            memcpy(raw + used, part, n + 1); used += n;
+            s_zy_syl_end[s_zy_syl_count] = (uint8_t)k; s_zy_syl_raw[s_zy_syl_count++] = (uint8_t)used;
+            ini = med = fin = -1; open = false;
+        }
+        if (sym < 0) break;
+        if (kind == 3) {
+            // 声调结束音节；单独的声调记作空音节。/ A tone closes the syllable; a lone tone is an empty syllable.
+            if (open) {
+                char part[12]; zy_compose(ini, med, fin, part, sizeof(part));
+                size_t n = strlen(part);
+                if (used + n > UI_IME_RAW_MAX) return false;
+                memcpy(raw + used, part, n + 1); used += n;
+            }
+            s_zy_syl_end[s_zy_syl_count] = (uint8_t)(k + 1); s_zy_syl_raw[s_zy_syl_count++] = (uint8_t)used;
+            ini = med = fin = -1; open = false; continue;
+        }
+        open = true;
+        if (kind == 0) ini = sym; else if (kind == 1) med = sym; else fin = sym;
+    }
+    memcpy(s_raw, raw, used + 1);
+    return true;
+}
+static void zy_clear(void) { s_zy_len = 0; s_zy_syl_count = 0; ++s_zy_rev; }
+static void zy_drop(size_t consume) {
+    size_t cut = 0;
+    for (size_t k = 0; k < s_zy_syl_count; ++k) {
+        cut = s_zy_syl_end[k];
+        if (s_zy_syl_raw[k] >= consume) break;
+    }
+    if (cut > s_zy_len) cut = s_zy_len;
+    memmove(s_zy, s_zy + cut, s_zy_len - cut); s_zy_len = (uint8_t)(s_zy_len - cut); ++s_zy_rev;
+    // 跳过随后只剩声调的空音节。/ Skip any leftover tone-only syllables.
+    while (s_zy_len && s_zy_symbols[s_zy[0]].kind == 3) { memmove(s_zy, s_zy + 1, --s_zy_len); }
+    zy_build();
+}
 static uint32_t stamp(const char *text) {
     uint32_t value = 2166136261u;
     for (const unsigned char *p = (const unsigned char *)text; *p; ++p) value = (value ^ *p) * 16777619u;
@@ -61,14 +172,18 @@ static bool load_candidates(size_t start) {
     char before[129]; size_t n = s_edit->cursor;
     if (n >= sizeof(before)) n = sizeof(before) - 1;
     memcpy(before, s_edit->text, n); before[n] = 0;
-    return ui_ime_candidates_page(s_raw, s_nine, s_preferred, before, start, s_candidates);
+    if (!ui_ime_candidates_page(s_raw, s_nine, s_preferred, before, start, s_candidates)) return false;
+#ifdef ESP_PLATFORM
+    for (size_t i = 0; i < s_candidates->count; ++i) ui_locale_hant_inplace(s_candidates->items[i].text);
+#endif
+    return true;
 }
 static void refresh(void) {
     s_page = s_window = s_syllable_offset = 0;
     s_best_roman[0] = 0; s_best_consume = 0;
     if (!s_candidates || !s_edit || !s_chinese) return;
     ++s_candidates_revision;
-    if (!load_candidates(0)) snprintf(s_notice, sizeof(s_notice), "内存不足，请缩短拼音后重试");
+    if (!load_candidates(0)) snprintf(s_notice, sizeof(s_notice), s_zhuyin ? "内存不足，请缩短注音后重试" : "内存不足，请缩短拼音后重试");
     else if (s_candidates->count) {
         snprintf(s_best_roman, sizeof(s_best_roman), "%s", s_candidates->items[0].roman);
         s_best_consume = s_candidates->items[0].consume;
@@ -81,6 +196,7 @@ void ui_keyboard_end(void) {
     s_word_updates = 0; s_words_idle_since = -1;
     memset(s_raw, 0, sizeof(s_raw)); memset(s_preferred, 0, sizeof(s_preferred));
     memset(s_notice, 0, sizeof(s_notice)); s_page = 0;
+    s_zhuyin = false; zy_clear();
 }
 void ui_keyboard_begin(ui_text_edit_t *edit, bool ascii_only) {
     ui_keyboard_end(); s_edit = edit; s_ascii = ascii_only;
@@ -89,11 +205,13 @@ void ui_keyboard_begin(ui_text_edit_t *edit, bool ascii_only) {
     if(ui_locale_english())s_chinese=s_nine=false;
 #endif
     s_upper = false; s_panel = 0;
+    // 繁体界面默认注音键盘。/ The Traditional UI starts on the Zhuyin keyboard.
+    if (zy_available() && s_chinese) { s_zhuyin = true; s_nine = false; }
     if (!ascii_only) s_candidates = heap_caps_malloc(sizeof(*s_candidates), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!ascii_only && !s_candidates) { s_chinese = s_nine = false; snprintf(s_notice, sizeof(s_notice), "内存不足，暂用英文键盘"); }
+    if (!ascii_only && !s_candidates) { s_chinese = s_nine = s_zhuyin = false; snprintf(s_notice, sizeof(s_notice), "内存不足，暂用英文键盘"); }
     refresh();
 }
-bool ui_keyboard_pending(void) { return s_raw[0] != 0; }
+bool ui_keyboard_pending(void) { return s_raw[0] != 0 || s_zy_len; }
 static bool insert(const char *text) {
     if (s_edit && ui_text_edit_insert(s_edit, text)) { s_notice[0] = 0; return true; }
     snprintf(s_notice, sizeof(s_notice), "文字已达到长度上限"); return false;
@@ -104,7 +222,8 @@ static bool commit(size_t index) {
     if (!insert(item->text)) return false;
     size_t consume = item->consume, length = strlen(s_raw);
     if (consume > length) return false;
-    memmove(s_raw, s_raw + consume, length - consume + 1);
+    if (s_zhuyin && s_chinese) zy_drop(consume);
+    else memmove(s_raw, s_raw + consume, length - consume + 1);
     s_preferred[0] = 0; refresh(); return true;
 }
 static bool same_rect(EpdRect a, EpdRect b) { return a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height; }
@@ -196,6 +315,12 @@ static size_t syllables(const char *out[4], bool *more) {
 // 未识别的九键编码显示为字母组，避免将数字误当作拼音或可提交的输入。
 // Show unresolved T9 codes as letter groups, never as Pinyin or committable digits.
 static void composition_text(char out[UI_IME_RAW_MAX * 7 + 1]) {
+    if (s_zhuyin && s_chinese) {
+        size_t used = 0; out[0] = 0;
+        for (size_t k = 0; k < s_zy_len; ++k)
+            used += (size_t)snprintf(out + used, UI_IME_RAW_MAX * 7 + 1 - used, "%s", s_zy_symbols[s_zy[k]].label);
+        return;
+    }
     if (!s_nine) { snprintf(out, UI_IME_RAW_MAX * 7 + 1, "%s", s_raw); return; }
     size_t consumed = 0, used = 0, length = strlen(s_raw);
     out[0] = 0;
@@ -210,11 +335,11 @@ static void composition_text(char out[UI_IME_RAW_MAX * 7 + 1]) {
 }
 static void paint_words(uint8_t *fb, int top) {
     if (!s_probe && !s_keys_only && s_notice[0]) ui_text_fixed_vc(fb, 28, top + 75, 22, s_notice, EPD_DRAW_ALIGN_LEFT, false);
-    else if (!s_probe && !s_keys_only && s_raw[0]) {
+    else if (!s_probe && !s_keys_only && (s_raw[0] || (s_zhuyin && s_zy_len))) {
         char text[UI_IME_RAW_MAX * 7 + 1]; composition_text(text);
         ui_text_input_composition(fb, text, rect(28, 57, 552, 35, top), 25);
     }
-    else if (!s_probe && !s_keys_only) ui_text_fixed_vc(fb, 28, top + 75, 22, s_chinese ? "连续输入拼音，选择词语" : "轻点输入，可切换大小写", EPD_DRAW_ALIGN_LEFT, false);
+    else if (!s_probe && !s_keys_only) ui_text_fixed_vc(fb, 28, top + 75, 22, s_chinese ? (s_zhuyin ? "连续输入注音，选择词语" : "连续输入拼音，选择词语") : "轻点输入，可切换大小写", EPD_DRAW_ALIGN_LEFT, false);
     EpdRect boxes[5]; size_t count = visible(s_page, boxes, top);
     for (size_t i = 0; i < count; ++i) {
         char text[UI_IME_TEXT_MAX]; snprintf(text, sizeof(text), "%s", s_candidates->items[s_page + i].text);
@@ -237,10 +362,19 @@ void ui_keyboard_draw(uint8_t *fb, int top) {
     ui_draw_round_rect(fb, rect(16, -12, 652, 534, top), 26, 0x60);
     }
     key_paint(fb, rect(24, 0, 144, 44, top), "九宫格", 24, s_nine, s_ascii || !s_candidates);
-    key_paint(fb, rect(176, 0, 144, 44, top), "全键盘", 24, !s_nine, false);
-    if (!s_probe && !s_keys_only) ui_text_fixed_vc(fb, 651, top + 22, 24, s_ascii ? "英文密码" : s_chinese ? "中文拼音" : s_upper ? "英文大写" : "英文小写", EPD_DRAW_ALIGN_RIGHT, false);
+    key_paint(fb, rect(176, 0, 144, 44, top), "全键盘", 24, !s_nine && !s_zhuyin, false);
+    if (zy_available() && s_candidates) key_paint(fb, rect(328, 0, 120, 44, top), "注音", 24, s_zhuyin, false);
+    if (!s_probe && !s_keys_only) ui_text_fixed_vc(fb, 651, top + 22, 24, s_ascii ? "英文密码" : s_chinese ? (s_zhuyin ? "注音输入" : "中文拼音") : s_upper ? "英文大写" : "英文小写", EPD_DRAW_ALIGN_RIGHT, false);
     paint_words(fb, top);
-    if (s_panel || !s_nine) {
+    if (zy_layout()) {
+        for (int row = 0; row < 4; ++row) for (int k = s_zy_row_start[row]; k < s_zy_row_start[row + 1]; ++k) {
+            const zy_symbol_t *sym = &s_zy_symbols[k];
+            key_paint(fb, zy_key_rect(row, k - s_zy_row_start[row], top), sym->label, sym->kind == 3 ? 34 : 27, false, sym->kind == 3);
+        }
+        key_paint(fb, zy_key_rect(1, 10, top), "重输", 19, false, true);
+        key_paint(fb, zy_key_rect(2, 10, top), "清空", 19, false, true);
+        key_paint(fb, zy_delete_rect(top), "⌫", 26, false, true);
+    } else if (s_panel || !s_nine) {
         static const char *const rows[] = {"qwertyuiop", "asdfghjkl", "zxcvbnm"};
         for (int row = 0; row < 3; ++row) {
             int len = s_panel ? 10 : (int)strlen(rows[row]);
@@ -278,11 +412,14 @@ void ui_keyboard_draw(uint8_t *fb, int top) {
     }
     key_paint(fb, rect(24, 430, 86, 72, top), s_panel ? "ABC" : "123", 25, false, true);
     key_paint(fb, rect(118, 430, 80, 72, top), s_panel == 2 ? "更多" : "符号", 24, false, true);
-    key_paint(fb, rect(206, 430, 220, 72, top), s_raw[0] ? "选择" : "空格", 26, false, false);
+    key_paint(fb, rect(206, 430, 220, 72, top), s_raw[0] || s_zy_len ? "选择" : "空格", 26, false, false);
     key_paint(fb, rect(434, 430, 92, 72, top), s_nine ? "中文" : s_chinese ? "中 / En" : "En / 中", 21, false, true);
     key_paint(fb, rect(534, 430, 126, 72, top), "确定", 28, true, false);
 }
 static void backspace(void) {
+    if (s_zhuyin && s_chinese && s_zy_len) {
+        --s_zy_len; ++s_zy_rev; zy_build(); s_preferred[0] = 0; refresh(); s_notice[0] = 0; return;
+    }
     size_t n = strlen(s_raw);
     if (n) { s_raw[n - 1] = 0; s_preferred[0] = 0; refresh(); }
     else if (s_edit) { ui_text_edit_backspace(s_edit); refresh(); }
@@ -296,8 +433,20 @@ static void letter_key(char letter) {
 }
 static ui_keyboard_result_t tap(int x, int y, int top) {
     if (!s_edit || y < top || y >= top + 510 || x < 24 || x >= 660) return UI_KEYBOARD_NONE;
+    if (zy_available() && s_candidates && ui_rect_hit(rect(328, 0, 120, 44, top), x, y)) {
+        if (s_zhuyin && !s_panel && s_chinese) return UI_KEYBOARD_NONE;
+        if (s_raw[0] || s_zy_len) { snprintf(s_notice, sizeof(s_notice), "请先选词或重输，再切换键盘"); return UI_KEYBOARD_CHANGED; }
+        s_zhuyin = s_chinese = true; s_nine = false; s_panel = 0; s_upper = false; zy_clear();
+        s_preferred[0] = 0; refresh(); return UI_KEYBOARD_CHANGED;
+    }
     if (ui_rect_hit(rect(24, 0, 144, 44, top), x, y) || ui_rect_hit(rect(176, 0, 144, 44, top), x, y)) {
         bool nine = x < 168;
+        if (s_zhuyin) {
+            if (s_raw[0] || s_zy_len) { snprintf(s_notice, sizeof(s_notice), "请先选词或重输，再切换键盘"); return UI_KEYBOARD_CHANGED; }
+            if (nine && (s_ascii || !s_candidates)) return UI_KEYBOARD_NONE;
+            s_zhuyin = false; zy_clear(); s_nine = nine; s_panel = 0; s_chinese = true; s_upper = false;
+            s_preferred[0] = 0; refresh(); return UI_KEYBOARD_CHANGED;
+        }
         if ((nine && (s_ascii || !s_candidates)) || (nine == s_nine && !s_panel)) return UI_KEYBOARD_NONE;
         if (s_raw[0] && nine != s_nine) {
             char converted[UI_IME_RAW_MAX + 1];
@@ -318,21 +467,38 @@ static ui_keyboard_result_t tap(int x, int y, int top) {
         return UI_KEYBOARD_NONE;
     }
     if (y >= top + 430 && y < top + 502) {
+        bool zy_pending = s_zhuyin && s_chinese && s_zy_len;
         if (x >= 534) {
-            if (!s_raw[0]) return UI_KEYBOARD_DONE;
+            if (!s_raw[0] && !zy_pending) return UI_KEYBOARD_DONE;
             snprintf(s_notice, sizeof(s_notice), "请先选择词语，再保存");
         } else if (x >= 434) {
             if (s_nine) return UI_KEYBOARD_NONE;
-            if (s_raw[0]) snprintf(s_notice, sizeof(s_notice), "请先选词，再切换语言");
-            else if (!s_ascii && s_candidates) { s_chinese = !s_chinese; refresh(); }
+            if (s_raw[0] || zy_pending) snprintf(s_notice, sizeof(s_notice), "请先选词，再切换语言");
+            else if (!s_ascii && s_candidates) { s_chinese = !s_chinese; zy_clear(); refresh(); }
             else snprintf(s_notice, sizeof(s_notice), "密码使用英文、数字与符号");
         } else if (x >= 206) {
-            if (s_raw[0]) { if (!commit(s_page)) snprintf(s_notice, sizeof(s_notice), "未识别拼音，请继续输入或重输"); }
+            if (s_raw[0] || zy_pending) { if (!commit(s_page)) snprintf(s_notice, sizeof(s_notice), s_zhuyin ? "未识别注音，请继续输入或重输" : "未识别拼音，请继续输入或重输"); }
             else insert(" ");
-        } else if (s_raw[0]) snprintf(s_notice, sizeof(s_notice), "请先选词，再输入数字符号");
+        } else if (s_raw[0] || zy_pending) snprintf(s_notice, sizeof(s_notice), "请先选词，再输入数字符号");
         else if (x < 110) s_panel = s_panel ? 0 : 1;
         else s_panel = s_panel == 2 ? 3 : 2;
         return UI_KEYBOARD_CHANGED;
+    }
+    if (zy_layout()) {
+        if (ui_rect_hit(zy_delete_rect(top), x, y)) { backspace(); return UI_KEYBOARD_CHANGED; }
+        if (ui_rect_hit(zy_key_rect(1, 10, top), x, y)) { zy_clear(); s_raw[0] = s_preferred[0] = s_notice[0] = 0; refresh(); return UI_KEYBOARD_CHANGED; }
+        if (ui_rect_hit(zy_key_rect(2, 10, top), x, y)) {
+            zy_clear(); s_raw[0] = s_preferred[0] = s_notice[0] = 0;
+            s_edit->text[0] = 0; ui_text_edit_place(s_edit, 0); refresh(); return UI_KEYBOARD_CHANGED;
+        }
+        for (int row = 0; row < 4; ++row) for (int k = s_zy_row_start[row]; k < s_zy_row_start[row + 1]; ++k)
+            if (ui_rect_hit(zy_key_rect(row, k - s_zy_row_start[row], top), x, y)) {
+                if (s_zy_len >= ZY_MAX) { snprintf(s_notice, sizeof(s_notice), "注音过长，请先选词"); return UI_KEYBOARD_CHANGED; }
+                s_zy[s_zy_len++] = (uint8_t)k;
+                if (!zy_build()) { --s_zy_len; zy_build(); snprintf(s_notice, sizeof(s_notice), "注音过长，请先选词"); return UI_KEYBOARD_CHANGED; }
+                ++s_zy_rev; s_notice[0] = s_preferred[0] = 0; refresh(); return UI_KEYBOARD_CHANGED;
+            }
+        return UI_KEYBOARD_NONE;
     }
     if (s_panel || !s_nine) {
         static const char *const rows[] = {"qwertyuiop", "asdfghjkl", "zxcvbnm"};
@@ -412,7 +578,7 @@ void ui_keyboard_hold_cancel(void) { s_delete_hold = false; }
 void ui_keyboard_hold_start(int x, int y, int top, int64_t now_ms) {
     ui_keyboard_hold_cancel();
     if (!s_edit || now_ms < 0) return;
-    EpdRect area = s_panel ? rect(600, 336, 56, 68, top)
+    EpdRect area = s_panel ? rect(600, 336, 56, 68, top) : zy_layout() ? zy_delete_rect(top)
         : s_nine ? rect(568, 180, 92, 68, top) : rect(578, 336, 82, 68, top);
     if (!ui_rect_hit(area, x, y)) return;
     s_delete_area = area; s_delete_top = top;
@@ -425,7 +591,7 @@ ui_keyboard_result_t ui_keyboard_hold_tick(bool held, int x, int y, int64_t now_
     }
     s_delete_last_ms = now_ms;
     if (now_ms < s_delete_next_ms) return UI_KEYBOARD_NONE;
-    if (!s_raw[0] && !s_edit->cursor) { ui_keyboard_hold_cancel(); return UI_KEYBOARD_NONE; }
+    if (!s_raw[0] && !s_zy_len && !s_edit->cursor) { ui_keyboard_hold_cancel(); return UI_KEYBOARD_NONE; }
     // 推屏耗时不补发连删，保持可控；每次复用普通删除的脏区标记。
     // Never catch up after display delays; reuse ordinary backspace dirty-region tracking.
     s_delete_next_ms = now_ms + 120;
@@ -459,16 +625,16 @@ ui_keyboard_result_t ui_keyboard_tap(int x, int y, int top, int64_t now_ms) {
     if (!s_edit) return UI_KEYBOARD_NONE;
     uint32_t text = stamp(s_edit->text), raw = stamp(s_raw), notice = stamp(s_notice), preferred = stamp(s_preferred);
     size_t cursor = s_edit->cursor; unsigned revision = s_candidates_revision;
-    bool nine = s_nine, chinese = s_chinese, upper = s_upper, pending = s_raw[0] != 0;
-    unsigned panel = s_panel;
+    bool nine = s_nine, chinese = s_chinese, upper = s_upper, pending = s_raw[0] != 0 || s_zy_len, zhuyin = s_zhuyin;
+    unsigned panel = s_panel, zy_rev = s_zy_rev;
     ui_keyboard_result_t result = tap(x, y, top);
     if (result != UI_KEYBOARD_CHANGED) return result == UI_KEYBOARD_NONE && s_dirty ? UI_KEYBOARD_CHANGED : result;
     if (text != stamp(s_edit->text) || cursor != s_edit->cursor) s_dirty |= DIRTY_FIELD;
-    if (nine != s_nine || chinese != s_chinese || upper != s_upper || panel != s_panel) s_dirty |= DIRTY_LAYOUT;
+    if (nine != s_nine || chinese != s_chinese || upper != s_upper || panel != s_panel || zhuyin != s_zhuyin) s_dirty |= DIRTY_LAYOUT;
     else {
-        if (revision != s_candidates_revision || raw != stamp(s_raw) || notice != stamp(s_notice)) s_dirty |= DIRTY_WORDS;
+        if (revision != s_candidates_revision || raw != stamp(s_raw) || notice != stamp(s_notice) || zy_rev != s_zy_rev) s_dirty |= DIRTY_WORDS;
         if (s_nine && s_chinese && (raw != stamp(s_raw) || preferred != stamp(s_preferred))) s_dirty |= DIRTY_SYLLABLES;
-        if (pending != (s_raw[0] != 0)) s_dirty |= DIRTY_SPACE;
+        if (pending != (s_raw[0] != 0 || s_zy_len)) s_dirty |= DIRTY_SPACE;
     }
     return s_dirty ? result : UI_KEYBOARD_NONE;
 }
@@ -503,7 +669,7 @@ ui_keyboard_update_t ui_keyboard_update(uint8_t *fb, int top, EpdRect field, int
         }
         if (s_dirty & DIRTY_SPACE) {
             EpdRect area = rect(206, 430, 220, 72, top);
-            key_paint(fb, area, s_raw[0] ? "选择" : "空格", 26, false, false); include(&update, area);
+            key_paint(fb, area, s_raw[0] || s_zy_len ? "选择" : "空格", 26, false, false); include(&update, area);
         }
     }
     if (!update.layout && (s_dirty & DIRTY_FEEDBACK)) {
