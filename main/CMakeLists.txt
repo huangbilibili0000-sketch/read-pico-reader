@@ -425,4 +425,14 @@ if(NOT KIIKO_BOARD_METALIO47)
     endif()
 endif()
 
+if(KIIKO_BOARD_METALIO47)
+    # koko46：S31 应用槽 5 MiB 已满；联网同步、在线升级/字体、自检、键盘与二维码不在阅读刷新路径上，按尺寸优化腾出 Readest 空间。
+    # koko46: the 5 MiB S31 slot is full; size-optimize off-reader network sync, OTA/fonts, self-test, keyboard and DataMatrix to fit Readest.
+    foreach(source IN LISTS kiiko_selected_sources)
+        if(source MATCHES "/(book_xteink_sync|book_readest_sync|app_cloud_sync|app_readest|online_font|online_font_store|ota_online|ota_update|ota_release|pmu_selftest|ui_keyboard|ui_ime|datamatrix|app_onboarding|factory_reset)[.]c$")
+            set_property(SOURCE "${source}" APPEND PROPERTY COMPILE_OPTIONS "-Os")
+        endif()
+    endforeach()
+endif()
+
 target_compile_definitions(${COMPONENT_LIB} PRIVATE KIIKO_UI_LOCALIZATION=1)
