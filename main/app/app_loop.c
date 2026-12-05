@@ -100,6 +100,9 @@
 #include "ui_click_feedback.h"
 #include "usb_storage.h"
 #if KIIKO_BOARD_METALIO47
+#include "battery_log.h"
+#endif
+#if KIIKO_BOARD_METALIO47
 #include "metalio_hw.h"
 #include "ui_ai_menu.h"
 #include "book/book_source.h"
@@ -1801,6 +1804,10 @@ void app_loop_run(const app_loop_config_t* config) {
             present_page(&ctx, current, &gesture, redraw);
         }
         if (ctx.user_activity) { last_input_ms = ctx.now_ms; ctx.user_activity = false; }
+#if KIIKO_BOARD_METALIO47
+        // koko：电量记录写入 TF 卡，供回报放电曲线。/ koko: log battery to the TF card for discharge-curve reports.
+        if (!current->holds_pmu) battery_log_poll(ctx.now_ms);
+#endif
         // 充电插拔不属于用户输入，不打断锁屏/触摸或覆盖层，只更新已显示的状态栏。
         // Cable changes are not user input; update the drawn header alone without disturbing locks/touch/overlays.
         if (!power_dialog_open && !s_quick.open && !quick_input_owned && !menu_open &&

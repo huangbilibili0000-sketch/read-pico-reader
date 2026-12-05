@@ -32,6 +32,10 @@
 #include "ui_kit.h"
 #include "ui_nav.h"
 #include "ui_wifi_qr.h"
+// koko：界面消息按当前语言（含繁体）构造。/ koko: build UI messages in the active language, Traditional included.
+#ifdef KIIKO_UI_LOCALIZATION
+#include "ui_locale_format.h"
+#endif
 
 #define CLOUD_ROWS 5
 #define CLOUD_ROW_TOP 220

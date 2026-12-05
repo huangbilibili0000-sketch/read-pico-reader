@@ -54,6 +54,10 @@
 #include "book_store.h"
 #include "book_source_internal.h"
 #include "settings.h"
+// koko：界面消息按当前语言（含繁体）构造。/ koko: build UI messages in the active language, Traditional included.
+#ifdef KIIKO_UI_LOCALIZATION
+#include "ui_locale_format.h"
+#endif
 
 #define XTEINK_BASE_URL "https://api-prod.xteink.cn"
 #define XTEINK_APP_ID "cl-20260508"

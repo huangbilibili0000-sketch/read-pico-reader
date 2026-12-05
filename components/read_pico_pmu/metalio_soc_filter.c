@@ -9,6 +9,8 @@
 #include <string.h>
 #define SECOND_US INT64_C(1000000)
 #define STEP_US (30*SECOND_US)
+// koko：1%步进间隔，追赶更快。/ koko: 1% step interval for quicker catch-up.
+#define DISPLAY_STEP_US (10*SECOND_US)
 float metalio_soc_voltage_percent(uint16_t mv,bool charging) {
     static const uint16_t discharge[]={3300,3481,3565,3624,3663,3702,3757,3828,3919,4021,4211};
     if(mv<=3300)return 0;
@@ -51,17 +53,20 @@ bool metalio_soc_filter_update(metalio_soc_filter_t *f,bool valid,uint16_t mv,in
         if(now-f->full_since>=STEP_US)f->full_confirmed=true;
     }else f->full_since=0;
     if(mv<4280)f->full_confirmed=false;
-    if(target>=100&&!f->full_confirmed)target=95;
+    // koko：开机首次显示时电压已到满电曲线就直接显示100%；其余未确认满电时封顶99%。
+    // koko: show 100% on the first reading when the voltage is on the full curve; otherwise cap at 99% until full is confirmed.
+    if(target>=100&&!f->full_confirmed)target=(f->displayed<0&&!raw)?100:99;
     if(f->full_confirmed)target=100;
     int direction=raw?1:ma< -5?-1:0;
     if(f->displayed>=0&&direction!=f->last_direction)f->last_step=now;
     f->last_direction=direction;
-    target=target/5*5;
+    // koko：按1%步进（原为5%），放电只降、充电只升，每步至少间隔 STEP_US。
+    // koko: 1% steps (vendor used 5%); discharge only falls and charging only rises, at most one step per STEP_US.
     if(f->displayed<0){f->displayed=target;f->last_step=now;}
-    else if(now-f->last_step>=STEP_US){
+    else if(now-f->last_step>=DISPLAY_STEP_US){
         bool rising=raw||f->full_confirmed;
         if((rising&&target>f->displayed)||(!rising&&target<f->displayed)){
-            f->displayed+=rising?5:-5;f->last_step=now;
+            f->displayed+=rising?1:-1;f->last_step=now;
         }
     }
     *level=f->displayed;*charging=raw&&*level<100;return true;

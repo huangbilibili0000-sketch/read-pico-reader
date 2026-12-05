@@ -60,6 +60,7 @@ kiiko_board_sources(kiiko_selected_sources "${CMAKE_CURRENT_LIST_DIR}" "app_main
         "metalio_text_ripple.c"
         "sleep.c"
         "time_service.c"
+        "battery_log.c"
         "lock_pin.c"
         "lock_pin_flow.c"
         "lock_screen.c"

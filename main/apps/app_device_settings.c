@@ -1385,13 +1385,14 @@ static void render_content(app_ctx_t *ctx, uint8_t *fb) {
     }
     if(s_page==SETTINGS_LANGUAGE){
         back_header(fb,"语言");
-        const char *labels[]={"简体中文","English"};
-        for(int i=0;i<2;++i){EpdRect rect={36,300+i*154,612,122};
-            ui_draw_choice_round_rect(fb,rect,22,app_setup_english()==(i==1));
-            ui_text_box(fb,ui_inset_rect(rect,20),34,labels[i],EPD_DRAW_ALIGN_CENTER,app_setup_english()==(i==1));
+        // koko：繁体/简体/English 三选一；顺序对应 ui_lang 0/2/1。/ koko: three choices mapped to ui_lang 0/2/1.
+        const char *labels[]={"繁體中文","简体中文","English"};const uint8_t codes[]={0,2,1};
+        for(int i=0;i<3;++i){EpdRect rect={36,280+i*140,612,112};bool on=app_setup_language()==codes[i];
+            ui_draw_choice_round_rect(fb,rect,22,on);
+            ui_text_box(fb,ui_inset_rect(rect,20),34,labels[i],EPD_DRAW_ALIGN_CENTER,on);
         }
-        ui_text_box(fb,(EpdRect){36,642,612,88},24,"仅切换系统语言，书籍和输入内容保留原文",EPD_DRAW_ALIGN_CENTER,false);
-        if(s_notice[0])ui_text_box(fb,(EpdRect){36,778,612,80},23,s_notice,EPD_DRAW_ALIGN_CENTER,false);
+        ui_text_box(fb,(EpdRect){36,720,612,88},24,"仅切换系统语言，书籍和输入内容保留原文",EPD_DRAW_ALIGN_CENTER,false);
+        if(s_notice[0])ui_text_box(fb,(EpdRect){36,820,612,80},23,s_notice,EPD_DRAW_ALIGN_CENTER,false);
         settings_navigation(fb);return;
     }
     if (s_page == SETTINGS_TIME_EDIT) {
@@ -1969,10 +1970,10 @@ static void render_content(app_ctx_t *ctx, uint8_t *fb) {
     const char *display_values[]={font_name,contrast,
         app_settings_main_refresh_mode()==APP_MAIN_REFRESH_FAST?"快刷":app_settings_main_refresh_mode()==APP_MAIN_REFRESH_WATER?"水波纹":"普通",
 #if KIIKO_BOARD_METALIO47
-        app_settings_home_full_refresh()?"开启":"关闭",idle,"",app_settings_keep_light_sleep()?"保持浅睡":app_settings_staged_shutdown()?"浅睡后关机":"彻底断电","亮度与色温",app_setup_english()?"English":"简体中文"};
+        app_settings_home_full_refresh()?"开启":"关闭",idle,"",app_settings_keep_light_sleep()?"保持浅睡":app_settings_staged_shutdown()?"浅睡后关机":"彻底断电","亮度与色温",app_setup_language()==1?"English":app_setup_language()==2?"简体中文":"繁體中文"};
     const int display_icons[]={2,7,15,11,14,SETTINGS_UNLOCK_ICON,9,7,2};
 #else
-        app_settings_home_full_refresh()?"开启":"关闭",idle,"",app_settings_staged_shutdown()?"先浅后深":"彻底断电",app_setup_english()?"English":"简体中文"};
+        app_settings_home_full_refresh()?"开启":"关闭",idle,"",app_settings_staged_shutdown()?"先浅后深":"彻底断电",app_setup_language()==1?"English":app_setup_language()==2?"简体中文":"繁體中文"};
     const int display_icons[]={2,7,15,11,14,SETTINGS_UNLOCK_ICON,9,2};
 #endif
     setting_group(fb,SETTINGS_DISPLAY_Y-49,"显示",SETTINGS_DISPLAY_Y,
@@ -2994,8 +2995,9 @@ static app_redraw_t on_gesture(app_ctx_t *ctx, const ui_gesture_event_t *ev) {
     }
     if(s_page==SETTINGS_LANGUAGE&&ev->type==UI_GESTURE_TAP){
         if(ev->y0<190){s_page=SETTINGS_MAIN;s_notice[0]=0;return APP_REDRAW_PAGE;}
-        for(int i=0;i<2;++i)if(ui_rect_hit((EpdRect){36,300+i*154,612,122},ev->x0,ev->y0)){
-            if(app_setup_set_english(i==1)!=ESP_OK){snprintf(s_notice,sizeof(s_notice),"语言保存失败，请重试");return APP_REDRAW_PAGE;}
+        static const uint8_t codes[]={0,2,1};
+        for(int i=0;i<3;++i)if(ui_rect_hit((EpdRect){36,280+i*140,612,112},ev->x0,ev->y0)){
+            if(app_setup_set_language(codes[i])!=ESP_OK){snprintf(s_notice,sizeof(s_notice),"语言保存失败，请重试");return APP_REDRAW_PAGE;}
             s_notice[0]=0;return APP_REDRAW_FULL;
         }
     }

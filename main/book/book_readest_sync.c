@@ -43,6 +43,10 @@
 #include "zip_reader.h"
 
 #include "book_store.h"
+// koko：界面消息按当前语言（含繁体）构造。/ koko: build UI messages in the active language, Traditional included.
+#ifdef KIIKO_UI_LOCALIZATION
+#include "ui_locale_format.h"
+#endif
 
 #define READEST_BASE_URL "https://web.readest.com"
 #define READEST_CODE_PATH "/api/auth/device/code"

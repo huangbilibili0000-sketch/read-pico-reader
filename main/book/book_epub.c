@@ -1398,6 +1398,7 @@ static bool body_headings_scan(book_epub_t *book, body_headings_t *found) {
             if (t.kind == XML_CLOSE && t.depth == link_depth) link_depth = 0;
             if (t.kind == XML_OPEN && (local_name(t.name, "head") ||
                 local_name(t.name, "script") || local_name(t.name, "style") ||
+                local_name(t.name, "rt") || local_name(t.name, "rp") ||  // koko：标题不带注音 / koko: titles drop ruby readings
                 auxiliary_xml(t))) {
                 if (!skipped && !t.empty) skipped = t.depth;
             }

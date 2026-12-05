@@ -883,7 +883,8 @@ esp_err_t html_to_blocks_with_css_notes(const char* html, size_t len,
                     if (w.family_rules && w.depth <= CSS_ANCESTOR_MAX)
                         w.family = w.depth ? w.family_at[w.depth - 1] : 0;
                 } else if (!self_closing && !void_tag(name) &&
-                           !name_equal(name, "head") && !name_equal(name, "script") && !name_equal(name, "style")) {
+                           !name_equal(name, "head") && !name_equal(name, "script") && !name_equal(name, "style") &&
+                           !name_equal(name, "rt") && !name_equal(name, "rp")) {
                     ++w.depth;
                     if (w.depth <= CSS_ANCESTOR_MAX) w.align_at[w.depth] = w.align_at[w.depth - 1];
                     // 内联标签也会换字体（<span class="num">），所以每层都算一次；本层没声明
@@ -967,7 +968,10 @@ esp_err_t html_to_blocks_with_css_notes(const char* html, size_t len,
                     }
                     continue;
                 }
-                if (!closing && !self_closing && (name_equal(name, "head") || name_equal(name, "style") || name_equal(name, "script"))) {
+                // koko：日文注音（ruby 的 rt/rp）整段跳过，只留汉字本身，读起来不被假名打断。
+                // koko: skip ruby readings (rt/rp) entirely so only the base kanji remain in the text.
+                if (!closing && !self_closing && (name_equal(name, "head") || name_equal(name, "style") || name_equal(name, "script") ||
+                                                  name_equal(name, "rt") || name_equal(name, "rp"))) {
                     memcpy(skip, name, sizeof(skip));
                 } else if (block_tag(name)) {
                     bool line_break = name_equal(name, "br");
