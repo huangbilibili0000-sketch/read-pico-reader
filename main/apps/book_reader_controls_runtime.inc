@@ -167,7 +167,7 @@ static app_redraw_t rc_panel_action(app_ctx_t*ctx,int x,int y,bool*handled){
     if(s_reader_panel==READER_PANEL_LAYOUT_SETTINGS&&
        (ui_rect_hit(reader_layout_back_rect(),x,y)||ui_rect_hit((EpdRect){32,525,64,64},x,y))){*handled=true;return rc_to_root(ctx,0);}
     if(s_reader_panel==READER_PANEL_RULE_SETTINGS&&
-       (ui_rect_hit(rule_back_rect(),x,y)||ui_rect_hit((EpdRect){32,605,64,64},x,y))){*handled=true;return rc_to_root(ctx,0);}
+       (ui_rect_hit(rule_back_rect(),x,y)||ui_rect_hit((EpdRect){32,READER_RULE_TOP+25,64,64},x,y))){*handled=true;return rc_to_root(ctx,0);}
     if(s_reader_panel!=READER_PANEL_REFRESH_SETTINGS)return APP_REDRAW_NONE;
     *handled=true;rc_pause_auto();
     if(y<rc_root_top()||ui_rect_hit(rc_done_rect(),x,y))return rc_open(ctx,READER_PANEL_NONE);

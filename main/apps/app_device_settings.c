@@ -1747,9 +1747,10 @@ static void render_content(app_ctx_t *ctx, uint8_t *fb) {
         settings_navigation(fb); return;
     }
     if (s_page == SETTINGS_UPGRADE) {
+        // koko：系统升级页小字放大到与书架文字相当。/ koko: enlarge the upgrade page's small text to shelf size.
         back_header(fb, "系统升级");
         settings_card(fb, (EpdRect){36, 202, 612, 120}, 22, UI_GRAY_WHITE, 0x70);
-        ui_text(fb, 60, 224, 22, "当前版本", EPD_DRAW_ALIGN_LEFT, false);
+        ui_text(fb, 60, 222, 25, "当前版本", EPD_DRAW_ALIGN_LEFT, false);
         ui_text(fb, 60, 264, 29, esp_app_get_description()->version, EPD_DRAW_ALIGN_LEFT, false);
         if (s_upgrade_confirm) {
             settings_card(fb, (EpdRect){36, 356, 612, s_upgrade_online ? 574 : 344}, 22, UI_GRAY_WHITE, 0x70);
@@ -1760,8 +1761,8 @@ static void render_content(app_ctx_t *ctx, uint8_t *fb) {
                 ui_text_fixed(fb, 60, 494, 26, "本次更新", EPD_DRAW_ALIGN_LEFT, false);
                 draw_upgrade_notes(fb);
             }
-            ui_text_fixed(fb, 60, s_upgrade_online ? 770 : 513, 24, "升级期间请保持供电", EPD_DRAW_ALIGN_LEFT, false);
-            ui_text_fixed(fb, 60, s_upgrade_online ? 806 : 560, 23, "设置、阅读记录与 TF 卡文件保留", EPD_DRAW_ALIGN_LEFT, false);
+            ui_text_fixed(fb, 60, s_upgrade_online ? 770 : 513, 26, "升级期间请保持供电", EPD_DRAW_ALIGN_LEFT, false);
+            ui_text_fixed(fb, 60, s_upgrade_online ? 806 : 560, 26, "设置、阅读记录与 TF 卡文件保留", EPD_DRAW_ALIGN_LEFT, false);
             ui_draw_button(fb, upgrade_confirm_button(s_upgrade_online, false), s_upgrade_online ? "稍后" : "取消", false);
             ui_draw_button(fb, upgrade_confirm_button(s_upgrade_online, true), s_upgrade_online ? "开始更新" : "确认升级", true);
         } else {
@@ -1773,8 +1774,8 @@ static void render_content(app_ctx_t *ctx, uint8_t *fb) {
 #else
             snprintf(detail, sizeof(detail), "%s", s_update.message[0] ? s_update.message : "连接 WiFi，检查官网发布的新版本");
 #endif
-            fit_value(detail, 540);
-            ui_text(fb, 60, 436, 21, detail, EPD_DRAW_ALIGN_LEFT, false);
+            settings_fit_text(detail, 25, 564);
+            ui_text(fb, 60, 434, 25, detail, EPD_DRAW_ALIGN_LEFT, false);
             if (s_update.state == PICO_UPDATE_AVAILABLE)
                 ui_text(fb, 60, 477, 24, s_update.release.version, EPD_DRAW_ALIGN_LEFT, false);
             if (s_update.state == PICO_UPDATE_DOWNLOADING) draw_upgrade_progress(fb);
@@ -1782,17 +1783,17 @@ static void render_content(app_ctx_t *ctx, uint8_t *fb) {
                 s_update.state == PICO_UPDATE_AVAILABLE ? "开始更新" : "检查更新", s_update.state == PICO_UPDATE_AVAILABLE);
             settings_card(fb, (EpdRect){36, 662, 612, 262}, 22, UI_GRAY_WHITE, 0x70);
             ui_text(fb, 60, 689, 29, "TF 卡升级", EPD_DRAW_ALIGN_LEFT, false);
-            ui_text(fb, 60, 739, 23, "升级包放在 TF 卡根目录", EPD_DRAW_ALIGN_LEFT, false);
+            ui_text(fb, 60, 737, 25, "升级包放在 TF 卡根目录", EPD_DRAW_ALIGN_LEFT, false);
 #if KIIKO_BOARD_METALIO47
-            ui_text(fb, 60, 786, 21, s_local_update.ready ? s_local_update.candidate_version : "放入 Metalio-S31-update.bin", EPD_DRAW_ALIGN_LEFT, false);
+            ui_text(fb, 60, 784, 25, s_local_update.ready ? s_local_update.candidate_version : "放入 Metalio-S31-update.bin", EPD_DRAW_ALIGN_LEFT, false);
 #else
             ui_text(fb, 60, 786, 21, s_local_update.ready ? s_local_update.candidate_version : "把官网升级包放入 TF 卡根目录", EPD_DRAW_ALIGN_LEFT, false);
 #endif
             ui_draw_button(fb, (EpdRect){60, 840, 564, 62}, s_local_pending ? "正在安装，请勿断电" :
                 s_local_update.ready ? "安装 TF 卡升级包" : "重新检查 TF 卡", s_local_update.ready);
         }
-        if (s_upgrade_notice[0]) ui_text(fb, 48, 957, 21, s_upgrade_notice, EPD_DRAW_ALIGN_LEFT, false);
-        ui_text(fb, 48, 1010, 20, "首次安装或修复，请通过官网完整刷机", EPD_DRAW_ALIGN_LEFT, false);
+        if (s_upgrade_notice[0]) ui_text(fb, 48, 955, 25, s_upgrade_notice, EPD_DRAW_ALIGN_LEFT, false);
+        ui_text(fb, 48, 1008, 24, "首次安装或修复，请通过官网完整刷机", EPD_DRAW_ALIGN_LEFT, false);
         settings_navigation(fb);
         return;
     }

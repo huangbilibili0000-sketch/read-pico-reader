@@ -12,17 +12,22 @@
 #define UI_QUICK_EDGE_PX 32
 #define UI_QUICK_SWIPE_PX 72
 #if KIIKO_BOARD_METALIO47
-#define UI_QUICK_HEIGHT 384
-#define UI_QUICK_CENTER_X(i) (100 + ((i) % 2) * 144)
-#define UI_QUICK_CENTER_Y(i) (152 + ((i) / 2) * 132)
+// koko：上排四个圆键，下面依次是横向亮度、色温滑杆（厚度为原来一半），左右拖动取值。
+// koko: four keys in a top row, then horizontal brightness and colour-temperature rails (half the old
+// thickness) whose values follow left/right drags.
+#define UI_QUICK_HEIGHT 400
+#define UI_QUICK_CENTER_X(i) (114 + (i) * 152)
+#define UI_QUICK_CENTER_Y(i) 150
 #define UI_QUICK_RADIUS 48
 #define UI_QUICK_HIT_RADIUS 58
 #define UI_QUICK_FILL_DARK 0x44
-#define UI_QUICK_SLIDER_X(warmth) ((warmth) ? 514 : 368)
-#define UI_QUICK_SLIDER_WIDTH 116
-#define UI_QUICK_SLIDER_Y0 104
-#define UI_QUICK_SLIDER_Y1 344
-#define UI_QUICK_SLIDER_RANGE (UI_QUICK_SLIDER_Y1-UI_QUICK_SLIDER_Y0)
+#define UI_QUICK_SLIDER_X0 60
+#define UI_QUICK_SLIDER_LEN 564
+#define UI_QUICK_SLIDER_THICK 58
+#define UI_QUICK_SLIDER_Y(warmth) ((warmth) ? 296 : 222)
+#define UI_QUICK_SLIDER_HIT_PAD 10
+// 取值范围仍是前光原有的 0..240 档位，像素与档位按比例换算。/ Values keep the frontlight's 0..240 range, scaled to pixels.
+#define UI_QUICK_SLIDER_RANGE 240
 #include "ui_quick_brightness.h"
 #else
 #define UI_QUICK_HEIGHT 264

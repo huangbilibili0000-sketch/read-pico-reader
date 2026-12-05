@@ -111,8 +111,7 @@ bool ui_quick_menu_draw_button(uint8_t *fb,int button,bool active,bool pressed,E
 #if KIIKO_BOARD_METALIO47
 void ui_quick_menu_draw_status(uint8_t *fb) { ui_fill_rect_fast((EpdRect){0,0,UI_LOCK_WIDTH,76},UI_GRAY_WHITE,fb);ui_nav_status(fb); }
 EpdRect ui_quick_slider_rect(bool warmth) {
-    return (EpdRect){UI_QUICK_SLIDER_X(warmth)-2,UI_QUICK_SLIDER_Y0-2,
-        UI_QUICK_SLIDER_WIDTH+4,UI_QUICK_SLIDER_Y1-UI_QUICK_SLIDER_Y0+4};
+    return (EpdRect){UI_QUICK_SLIDER_X0-2,UI_QUICK_SLIDER_Y(warmth)-2,UI_QUICK_SLIDER_LEN+4,UI_QUICK_SLIDER_THICK+4};
 #else
 void ui_quick_menu_draw_status(uint8_t *fb) {
     ui_fill_rect_fast((EpdRect){0,0,UI_LOCK_WIDTH,76},UI_GRAY_WHITE,fb);
@@ -120,38 +119,39 @@ void ui_quick_menu_draw_status(uint8_t *fb) {
 #endif
 }
 #if KIIKO_BOARD_METALIO47
+static int slider_pixels(unsigned value) {
+    if(value>UI_QUICK_SLIDER_RANGE) value=UI_QUICK_SLIDER_RANGE;
+    return (int)((value*UI_QUICK_SLIDER_LEN+UI_QUICK_SLIDER_RANGE/2)/UI_QUICK_SLIDER_RANGE);
+}
 EpdRect ui_quick_slider_change_rect(bool warmth,unsigned before,unsigned after) {
-    const int height=UI_QUICK_SLIDER_Y1-UI_QUICK_SLIDER_Y0;
-    if(before>(unsigned)height) before=height;
-    if(after>(unsigned)height) after=height;
-    const int a=height-(int)before,b=height-(int)after;
-    int top=a<b?a:b,bottom=a>b?a:b;
-    if(top<2) top=2;
-    if(top>height-2) top=height-2;
-    if(bottom<2) bottom=2;
-    if(bottom>height-2) bottom=height-2;
-    return (EpdRect){UI_QUICK_SLIDER_X(warmth)+2,UI_QUICK_SLIDER_Y0+top,
-        UI_QUICK_SLIDER_WIDTH-4,bottom>top?bottom-top:0};
+    int a=slider_pixels(before),b=slider_pixels(after);
+    int left=a<b?a:b,right=a>b?a:b;
+    if(left<2) left=2;
+    if(right>UI_QUICK_SLIDER_LEN-2) right=UI_QUICK_SLIDER_LEN-2;
+    if(right<=left) return (EpdRect){0};
+    return (EpdRect){UI_QUICK_SLIDER_X0+left,UI_QUICK_SLIDER_Y(warmth)+2,right-left,UI_QUICK_SLIDER_THICK-4};
 }
 static bool capsule_pixel(int x,int y) {
-    const int r=UI_QUICK_SLIDER_WIDTH/2;
-    const int height=UI_QUICK_SLIDER_Y1-UI_QUICK_SLIDER_Y0;
-    if (y>=r && y<height-r) return true;
-    int dx=x-r,dy=y<(height/2)?y-r:y-(height-r-1);
+    const int r=UI_QUICK_SLIDER_THICK/2;
+    if(x<0||y<0||x>=UI_QUICK_SLIDER_LEN||y>=UI_QUICK_SLIDER_THICK) return false;
+    if (x>=r && x<UI_QUICK_SLIDER_LEN-r) return true;
+    int dy=y-r,dx=x<(UI_QUICK_SLIDER_LEN/2)?x-r:x-(UI_QUICK_SLIDER_LEN-r-1);
     return dx*dx+dy*dy<r*r;
 }
 void ui_quick_menu_draw_slider(uint8_t *fb,bool warmth,unsigned value) {
-    if(value>UI_QUICK_SLIDER_RANGE) value=UI_QUICK_SLIDER_RANGE;
-    const EpdRect area=ui_quick_slider_rect(warmth);
-    (void)area; // Keep the glass outside the rounded capsule intact.
-    const int x0=UI_QUICK_SLIDER_X(warmth),height=UI_QUICK_SLIDER_Y1-UI_QUICK_SLIDER_Y0;
-    const int split=height-(int)value;
-    for(int y=0;y<height;y++) for(int x=0;x<UI_QUICK_SLIDER_WIDTH;x++) {
+    const int x0=UI_QUICK_SLIDER_X0,y0=UI_QUICK_SLIDER_Y(warmth);
+    const int split=slider_pixels(value);
+    for(int y=0;y<UI_QUICK_SLIDER_THICK;y++) for(int x=0;x<UI_QUICK_SLIDER_LEN;x++) {
         if(!capsule_pixel(x,y)) continue;
-        const bool outline=x<2 || x>=UI_QUICK_SLIDER_WIDTH-2 || y<2 || y>=height-2 ||
-            !capsule_pixel(x-2,y) || !capsule_pixel(x+2,y) ||
+        const bool outline=!capsule_pixel(x-2,y) || !capsule_pixel(x+2,y) ||
             !capsule_pixel(x,y-2) || !capsule_pixel(x,y+2);
-        epd_draw_pixel(x0+x,UI_QUICK_SLIDER_Y0+y,outline?0x50:(y>=split?0xff:UI_QUICK_FILL_DARK),fb);
+        epd_draw_pixel(x0+x,y0+y,outline?0x50:(x<split?0xff:UI_QUICK_FILL_DARK),fb);
+    }
+    // 图标固定白底，放在滑杆左端。/ The icon keeps a white well at the rail's left end.
+    const int cx=x0+UI_QUICK_SLIDER_THICK/2,cy=y0+UI_QUICK_SLIDER_THICK/2;
+    epd_fill_circle(cx,cy,UI_QUICK_SLIDER_THICK/2-6,UI_GRAY_WHITE,fb);
+    ui_draw_icon(fb,cx,cy,32,warmth?UI_ICON_CONTRAST:UI_ICON_SUN,UI_GRAY_BLACK);
+}
 #else
 
 // 只缓存顶部，展开直接取现有画面，收起精确还原；圆键也从清晰底图折射。
@@ -165,13 +165,7 @@ static uint8_t *save_underlay(const uint8_t *fb) {
         if(at&1)saved[at/2]|=(uint8_t)(v<<4);else saved[at/2]=v;
 #endif
     }
-#if KIIKO_BOARD_METALIO47
-    // 图标固定白底，填充只在深灰和白色间变化；原厂DU只到黑白，灰阶仍用已有FOLLOW差分。
-    // The icon well stays white; gray/white changes use existing FOLLOW diff, not binary-only native DU.
-    epd_fill_circle(x0+UI_QUICK_SLIDER_WIDTH/2,UI_QUICK_SLIDER_Y1-54,32,UI_GRAY_WHITE,fb);
-    ui_draw_icon(fb,x0+UI_QUICK_SLIDER_WIDTH/2,UI_QUICK_SLIDER_Y1-54,44,
-        warmth?UI_ICON_CONTRAST:UI_ICON_SUN,UI_GRAY_BLACK);
-#else
+#if !KIIKO_BOARD_METALIO47
     return saved;
 #endif
 }
@@ -208,7 +202,7 @@ void ui_quick_menu_draw(uint8_t *fb,bool wifi,bool bluetooth,bool soften_text) {
     s_underlay=heap_caps_malloc(TOP_BYTES,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);s_frame=fb;s_rotation=epd_get_rotation();
     if(s_underlay)save_tile(fb,(EpdRect){0,0,UI_LOCK_WIDTH,UI_QUICK_HEIGHT},s_underlay);
     (void)soften_text;
-    EpdRect panel={18,88,UI_LOCK_WIDTH-36,280};
+    EpdRect panel={18,88,UI_LOCK_WIDTH-36,296};
     if(!s_underlay||!ui_glass_panel_frost(fb,panel,48,45,160,true)) { ui_fill_round_rect(fb,panel,48,0xe0);ui_draw_control_frame(fb,panel,48,0x60); }
     for(unsigned i=0;i<4;++i){if(s_underlay)restore_circle(fb,i);if(!s_underlay||!ui_glass_panel_frost(fb,key_rect(i),UI_QUICK_RADIUS,58,160,true))solid_key(fb,i);}
     // Allocate key snapshots after every glass workspace has been released.
@@ -238,7 +232,7 @@ void ui_quick_menu_draw(uint8_t *fb,bool wifi,bool bluetooth,bool soften_text) {
     if(s_key_pixels)for(unsigned i=0;i<4;++i)save_tile(fb,key_rect(i),s_key_pixels+i*KEY_BYTES);
     for(unsigned i=0;i<4;++i){EpdRect dirty;ui_quick_menu_draw_button(fb,i,(i==0&&wifi)||(i==1&&bluetooth)||(i==3&&frontlight),false,&dirty);}
     ui_quick_menu_draw_slider(fb,false,ui_quick_brightness_position(brightness));ui_quick_menu_draw_slider(fb,true,warmth);
-    ui_fill_round_rect(fb,(EpdRect){UI_LOCK_WIDTH/2-26,UI_QUICK_HEIGHT-24,52,6},3,0x70);
+    ui_fill_round_rect(fb,(EpdRect){UI_LOCK_WIDTH/2-26,UI_QUICK_HEIGHT-26,52,6},3,0x70);
 #else
     if(s_key_pixels){
         s_key_frame=fb;s_key_rotation=epd_get_rotation();

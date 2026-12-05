@@ -20,6 +20,7 @@ static app_redraw_t reader_rule_tick(app_ctx_t *ctx) {
     book_layout_set_reading_line(app_settings_book_reading_line());
     book_layout_set_reading_line_full(app_settings_book_reading_line_full());
     book_layout_set_reading_line_offset(app_settings_book_reading_line_offset());
+    book_layout_set_reading_line_lr(app_settings_book_reading_line_lr());
     bool ok = book_layout_build_blocks(s_text, s_text_len, s_blocks, s_block_count, body_rect(), s_px);
     if (ok) s_page = book_layout_page_for_offset(off);
     unlock_draw();

@@ -3312,6 +3312,12 @@ static void draw_reading_switch(uint8_t *fb, EpdRect track, bool on);
 static const EpdRect s_rule_offset_up = {36, 1006, 190, 68};
 static const EpdRect s_rule_offset_reset = {246, 1006, 192, 68};
 static const EpdRect s_rule_offset_down = {458, 1006, 190, 68};
+// koko：「左右位置」一行，样式与上下位置相同、放在它上方。/ koko: left/right row styled like up/down, placed above it.
+static const EpdRect s_rule_lr_left = {36, 896, 190, 68};
+static const EpdRect s_rule_lr_reset = {246, 896, 192, 68};
+static const EpdRect s_rule_lr_right = {458, 896, 190, 68};
+// koko：阅读线面板上移一行容纳左右位置。/ koko: the guide sheet rises one row to fit the left/right control.
+#define READER_RULE_TOP 470
 
 static int background_compare(const void *a, const void *b) {
     return strcasecmp(((const reader_background_item_t *)a)->path, ((const reader_background_item_t *)b)->path);
@@ -3566,21 +3572,21 @@ static void draw_weight_settings(uint8_t *fb) {
 }
 
 static EpdRect rule_style_rect(int index) {
-    return (EpdRect){36 + index * 208, 766, 196, 104};
+    return (EpdRect){36 + index * 208, 656, 196, 104};
 }
 
 static EpdRect rule_span_rect(int index) {
-    return (EpdRect){244 + index * 208, 894, 196, 56};
+    return (EpdRect){244 + index * 208, 784, 196, 56};
 }
 
 static EpdRect rule_save_rect(void) { return (EpdRect){36,1086,612,46}; }
 static EpdRect rule_back_rect(void) { return (EpdRect){36,1141,612,58}; }
 
 static void draw_rule_settings(uint8_t *fb) {
-    const int top = 580;
+    const int top = READER_RULE_TOP;
     draw_sheet(fb, top, "阅读线");
     draw_sheet_back(fb, top);
-    reader_panel_text(fb, 42, 710, 21, "选择样式", EPD_DRAW_ALIGN_LEFT, false);
+    reader_panel_text(fb, 42, 600, 21, "选择样式", EPD_DRAW_ALIGN_LEFT, false);
     static const char *const names[] = {"无", "虚线", "点线"};
     int selected = app_settings_book_reading_line();
     for (int i = 0; i < 3; ++i) {
@@ -3595,7 +3601,7 @@ static void draw_rule_settings(uint8_t *fb) {
                 ui_fill_rect_fast((EpdRect){x, card.y + 73, x + span <= end ? span : end - x, 2}, 0x48, fb);
         } else reader_panel_text_vc(fb, card.x + card.width / 2, card.y + 73, 17, "不显示", EPD_DRAW_ALIGN_CENTER, false);
     }
-    reader_panel_text_vc(fb, 42, 922, 21, "范围", EPD_DRAW_ALIGN_LEFT, false);
+    reader_panel_text_vc(fb, 42, 812, 21, "范围", EPD_DRAW_ALIGN_LEFT, false);
     static const char *const spans[] = {"跟随文字", "整行"};
     bool full = app_settings_book_reading_line_full();
     for (int i = 0; i < 2; ++i) {
@@ -3605,6 +3611,17 @@ static void draw_rule_settings(uint8_t *fb) {
         ui_draw_control_frame(fb, choice, 16, active ? UI_GRAY_BLACK : 0x78);
         ui_text_box(fb, (EpdRect){choice.x+8, choice.y+6, choice.width-16, choice.height-12},
                     23, spans[i], EPD_DRAW_ALIGN_CENTER, active);
+    }
+    char lr[36];
+    snprintf(lr, sizeof(lr), "左右位置  %+d", app_settings_book_reading_line_lr());
+    reader_panel_text(fb, 42, 852, 21, lr, EPD_DRAW_ALIGN_LEFT, false);
+    const EpdRect lr_controls[] = {s_rule_lr_left, s_rule_lr_reset, s_rule_lr_right};
+    const char *const lr_labels[] = {"左移 2px", "恢复居中", "右移 2px"};
+    for (int i = 0; i < 3; ++i) {
+        ui_fill_round_rect(fb, lr_controls[i], 20, selected ? 0xe0 : 0xf0);
+        ui_draw_control_frame(fb, lr_controls[i], 20, selected ? 0x60 : 0xa0);
+        reader_panel_text_vc(fb, lr_controls[i].x + lr_controls[i].width / 2,
+                   lr_controls[i].y + lr_controls[i].height / 2, 22, lr_labels[i], EPD_DRAW_ALIGN_CENTER, false);
     }
     char offset[36];
     snprintf(offset, sizeof(offset), "上下位置  %+d", app_settings_book_reading_line_offset());
@@ -8550,7 +8567,7 @@ static app_redraw_t reader_panel_action(app_ctx_t* ctx, uint16_t x, uint16_t y) 
         return APP_REDRAW_NONE;
     }
     if (s_reader_panel == READER_PANEL_RULE_SETTINGS) {
-        if (y < 729 || ui_rect_hit(rule_back_rect(), x, y)) {
+        if (y < READER_RULE_TOP + 149 || ui_rect_hit(rule_back_rect(), x, y)) {
             s_reader_panel = READER_PANEL_FONT_SETTINGS;
             return APP_REDRAW_PAGE;
         }
@@ -8572,6 +8589,18 @@ static app_redraw_t reader_panel_action(app_ctx_t* ctx, uint16_t x, uint16_t y) 
             return apply_reader_rule(ctx);
         }
         if (app_settings_book_reading_line()) {
+            int lr = app_settings_book_reading_line_lr();
+            bool lr_hit = true;
+            if (ui_rect_hit(s_rule_lr_left, x, y)) lr -= 2;
+            else if (ui_rect_hit(s_rule_lr_reset, x, y)) lr = 0;
+            else if (ui_rect_hit(s_rule_lr_right, x, y)) lr += 2;
+            else lr_hit = false;
+            if (lr_hit) {
+                if (lr < -20) lr = -20;
+                if (lr > 20) lr = 20;
+                app_settings_set_book_reading_line_lr((int8_t)lr);
+                return apply_reader_rule(ctx);
+            }
             int offset = app_settings_book_reading_line_offset();
             if (ui_rect_hit(s_rule_offset_up, x, y)) offset -= 2;
             else if (ui_rect_hit(s_rule_offset_reset, x, y)) offset = 0;
@@ -9284,6 +9313,7 @@ static void on_enter(app_ctx_t* ctx) {
     book_layout_set_reading_line(app_settings_book_reading_line());
     book_layout_set_reading_line_full(app_settings_book_reading_line_full());
     book_layout_set_reading_line_offset(app_settings_book_reading_line_offset());
+    book_layout_set_reading_line_lr(app_settings_book_reading_line_lr());
     // 字体页可能刚改过书内字体开关；回正文时重排当前章，别让用户对着旧排版猜。
     // The font page may have just changed the embedded-face switch; re-typeset this chapter
     // so the reader is not left guessing at stale type.

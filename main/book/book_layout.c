@@ -126,6 +126,7 @@ static int s_first_line_indent_adjust_px;
 static unsigned s_reading_line;
 static bool s_reading_line_full;
 static int s_reading_line_offset;
+static int s_reading_line_lr;  // koko 左右位置 / koko horizontal offset
 static bool s_images_visible = true;
 // 竖排：同一套折行与禁则逻辑，只是推进方向朝下、堆叠方向朝左。
 // Vertical setting: the same wrapping and kinsoku logic, with the advance running down and the
@@ -475,6 +476,10 @@ void book_layout_set_reading_line(unsigned style) {
 void book_layout_set_reading_line_full(bool full) {
     s_reading_line_full = full;
 }
+void book_layout_set_reading_line_lr(int offset_px) {
+    s_reading_line_lr = offset_px < -20 ? -20 : offset_px > 20 ? 20 : offset_px;
+}
+
 void book_layout_set_reading_line_offset(int offset_px) {
     s_reading_line_offset = offset_px < -8 ? -8 : offset_px > 8 ? 8 : offset_px;
 }
@@ -1615,7 +1620,12 @@ static void draw_vertical_column(uint8_t* fb, EpdRect rect, int left, int pitch,
         // used to sit on the column's centre line, straight through the glyphs. The offset slider moves
         // it sideways; it is clamped to the right of the glyph cell so it can never bite into the text.
         const int cell_left = left + (pitch - px) / 2;
-        int guide_x = left + pitch - 2 + s_reading_line_offset;
+        // koko：竖排横向位置改由「左右位置」控制，+14px 为居中基准；「上下位置」改为沿列上下移动虚线。
+        // koko: in vertical text the horizontal position follows the left/right offset with a +14 px centred
+        // baseline, and the up/down offset slides the dashes along the column.
+        int guide_x = left + pitch - 2 + 14 + s_reading_line_lr;
+        const int guide_x_max = left + pitch + (pitch - px) / 2 - 3;
+        if (guide_x > guide_x_max) guide_x = guide_x_max;
         if (guide_x < cell_left + px + 1) guide_x = cell_left + px + 1;
         const int dash = s_reading_line == 1 ? 19 : 2;
         const int period = s_reading_line == 1 ? 31 : 13;
@@ -1626,8 +1636,9 @@ static void draw_vertical_column(uint8_t* fb, EpdRect rect, int left, int pitch,
         int ink_bottom = s_reading_line_full ? rect.y + rect.height :
             y + ttf_vertical_text_height_px(px, s_line, s_tracking_px + extra);
         if (ink_bottom > rect.y + rect.height) ink_bottom = rect.y + rect.height;
-        for (int pos = rect.y; pos < rect.y + rect.height; pos += period) {
+        for (int pos = rect.y + s_reading_line_offset; pos < rect.y + rect.height; pos += period) {
             int top = pos, bottom = pos + dash;
+            if (top < rect.y) top = rect.y;
             if (bottom > rect.y + rect.height) bottom = rect.y + rect.height;
             if (top < ink_top) top = ink_top;
             if (bottom > ink_bottom) bottom = ink_bottom;
@@ -1849,8 +1860,11 @@ void book_layout_draw_page(uint8_t* fb, size_t page, EpdRect rect, int px) {
                               s_reading_line_offset;
                 int dash = s_reading_line == 1 ? 19 : 2;
                 int period = s_reading_line == 1 ? 31 : 13;
-                const int ink_left = s_reading_line_full ? rect.x : x;
-                const int ink_right = s_reading_line_full ? rect.x + rect.width : x + line_extent;
+                // koko：左右位置整体平移虚线，仍夹在正文区内。/ koko: the left/right offset shifts the guide within the body.
+                int ink_left = (s_reading_line_full ? rect.x : x) + s_reading_line_lr;
+                int ink_right = (s_reading_line_full ? rect.x + rect.width : x + line_extent) + s_reading_line_lr;
+                if (ink_left < rect.x) ink_left = rect.x;
+                if (ink_right > rect.x + rect.width) ink_right = rect.x + rect.width;
                 for (int dx = 0; dx < rect.width; dx += period) {
                     int left = rect.x + dx, right = rect.x + dx + dash;
                     if (right > rect.x + rect.width) right = rect.x + rect.width;

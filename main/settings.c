@@ -111,6 +111,8 @@ static bool reader_full_pages_valid(uint8_t pages) {
 #define NVS_KEY_BOOK_INDENT_ADJUST "bk_indent_adj"
 #define NVS_KEY_BOOK_RULE "bk_rule"
 #define NVS_KEY_BOOK_RULE_OFFSET "bk_rule_y"
+// koko：阅读线左右位置（-20..+20，2px 一步，存为 +20 偏移）。/ koko: guide horizontal offset (-20..+20 in 2px, stored +20).
+#define NVS_KEY_BOOK_RULE_LR "bk_rule_x"
 #define NVS_KEY_BOOK_RULE_FULL "bk_rule_full"
 #define NVS_KEY_SHELF_STYLE "shelf_ui"
 #define NVS_KEY_SHELF_V22 "shelf_v22"
@@ -194,6 +196,7 @@ static bool s_book_fonts = true;
 // untouched.
 static bool s_book_vertical;
 static uint8_t s_book_tracking = -APP_BOOK_TRACK_MIN, s_book_reading_line, s_book_rule_offset = 4;
+static uint8_t s_book_rule_lr = 20;
 static bool s_book_rule_full;
 #include "settings_reading_line.inc"
 static uint8_t s_book_indent = 2;
@@ -457,6 +460,8 @@ void app_settings_init(void) {
     s_book_rule_full = nvs_get_u8(h, NVS_KEY_BOOK_RULE_FULL, &rule_full) == ESP_OK && rule_full == 1;
     if (nvs_get_u8(h, NVS_KEY_BOOK_RULE_OFFSET, &rule_offset) == ESP_OK && rule_offset <= 8)
         s_book_rule_offset = rule_offset;
+    uint8_t rule_lr = 20;
+    if (nvs_get_u8(h, NVS_KEY_BOOK_RULE_LR, &rule_lr) == ESP_OK && rule_lr <= 40) s_book_rule_lr = rule_lr;
     book_rule_saved_load(h);
     if (nvs_get_u8(h, NVS_KEY_BOOK_INDENT, &indent) == ESP_OK && indent <= 3)
         s_book_indent = indent;
@@ -1067,6 +1072,14 @@ void app_settings_set_book_reading_line_offset(int8_t offset_px) {
     if (index == s_book_rule_offset) return;
     s_book_rule_offset = index;
     nvs_put_u8(NVS_KEY_BOOK_RULE_OFFSET, index);
+}
+int8_t app_settings_book_reading_line_lr(void) { return (int8_t)((int)s_book_rule_lr - 20); }
+void app_settings_set_book_reading_line_lr(int8_t offset_px) {
+    if (offset_px < -20 || offset_px > 20 || offset_px % 2) return;
+    uint8_t index = (uint8_t)(offset_px + 20);
+    if (index == s_book_rule_lr) return;
+    s_book_rule_lr = index;
+    nvs_put_u8(NVS_KEY_BOOK_RULE_LR, index);
 }
 int app_settings_book_line_spacing(void) { return s_book_line; }
 void app_settings_set_book_line_spacing(int percent) {

@@ -274,6 +274,10 @@ bool app_settings_set_book_heading_size(unsigned percent);
 /// 阅读线相对默认位置 -8..+8 像素，2 像素一步，默认 0。/ Guide offset in 2 px steps.
 int8_t app_settings_book_reading_line_offset(void);
 void app_settings_set_book_reading_line_offset(int8_t offset_px);
+/// koko：阅读线左右位置 -20..+20 像素，2 像素一步，0 为居中（竖排基准已含 +14px）。
+/// koko: guide horizontal offset -20..+20 px in 2 px steps; 0 is centred (vertical baseline already includes +14 px).
+int8_t app_settings_book_reading_line_lr(void);
+void app_settings_set_book_reading_line_lr(int8_t offset_px);
 /// 阅读行高百分比，100..300，最小不添加行间空白。/ Reader line height: 100..300%, with no extra leading at the minimum.
 int app_settings_book_line_spacing(void);
 void app_settings_set_book_line_spacing(int percent);

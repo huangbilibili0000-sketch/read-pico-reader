@@ -41,8 +41,9 @@ static void dismiss(ui_quick_menu_t *menu, ui_quick_action_t *action) {
 static int hit_test(int x, int y) {
 #if KIIKO_BOARD_METALIO47
     for (int i=0;i<2;i++) {
-        int sx=UI_QUICK_SLIDER_X(i!=0);
-        if(x>=sx && x<sx+UI_QUICK_SLIDER_WIDTH && y>=UI_QUICK_SLIDER_Y0 && y<=UI_QUICK_SLIDER_Y1)
+        int sy=UI_QUICK_SLIDER_Y(i!=0);
+        if(x>=UI_QUICK_SLIDER_X0-UI_QUICK_SLIDER_HIT_PAD && x<UI_QUICK_SLIDER_X0+UI_QUICK_SLIDER_LEN+UI_QUICK_SLIDER_HIT_PAD &&
+           y>=sy-UI_QUICK_SLIDER_HIT_PAD && y<sy+UI_QUICK_SLIDER_THICK+UI_QUICK_SLIDER_HIT_PAD)
             return 4+i;
     }
 #else
@@ -58,10 +59,12 @@ static int hit_test(int x, int y) {
     return -1;
 #if KIIKO_BOARD_METALIO47
 }
-static int slider_position(int y) {
-    if(y<UI_QUICK_SLIDER_Y0) y=UI_QUICK_SLIDER_Y0;
-    if(y>UI_QUICK_SLIDER_Y1) y=UI_QUICK_SLIDER_Y1;
-    return UI_QUICK_SLIDER_Y1-y;
+// koko：横向滑杆，左端为0、右端为满。/ koko: horizontal rail, zero at the left and full at the right.
+static int slider_position(int x) {
+    x-=UI_QUICK_SLIDER_X0;
+    if(x<0) x=0;
+    if(x>UI_QUICK_SLIDER_LEN) x=UI_QUICK_SLIDER_LEN;
+    return (x*UI_QUICK_SLIDER_RANGE+UI_QUICK_SLIDER_LEN/2)/UI_QUICK_SLIDER_LEN;
 #else
 #endif
 }
@@ -98,7 +101,7 @@ bool ui_quick_menu_feed(ui_quick_menu_t *menu, const app_ctx_t *ctx, bool allowe
         menu->hit = hit_test(x, y);
 #if KIIKO_BOARD_METALIO47
         if(menu->open && menu->hit>=4) {
-            menu->slider_position=slider_position(y);
+            menu->slider_position=slider_position(x);
             menu->slider_value=((menu->hit==4?ui_quick_brightness_value(menu->slider_position):(unsigned)menu->slider_position)*100+UI_QUICK_SLIDER_RANGE/2)/UI_QUICK_SLIDER_RANGE;
             *action=menu->hit==4?UI_QUICK_BRIGHTNESS:UI_QUICK_WARMTH;
             return true;
@@ -115,7 +118,7 @@ bool ui_quick_menu_feed(ui_quick_menu_t *menu, const app_ctx_t *ctx, bool allowe
             menu->tracking=false;
             *action=UI_QUICK_LIGHT_COMMIT;
         } else if(ctx->touch->touched) {
-            int position=slider_position(y);
+            int position=slider_position(x);
             if(position!=menu->slider_position) {
                 menu->slider_position=position;
                 menu->slider_value=((menu->hit==4?ui_quick_brightness_value(position):(unsigned)position)*100+UI_QUICK_SLIDER_RANGE/2)/UI_QUICK_SLIDER_RANGE;

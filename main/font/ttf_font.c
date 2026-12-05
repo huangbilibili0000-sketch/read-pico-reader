@@ -3484,6 +3484,8 @@ int ttf_draw_text_px_vertical(
                 int dx = 0, dy = 0;
                 if (vertical_corner_cp(cp)) { dx = cell_px / 2; dy = -cell_px / 2; }
                 else if (centered) dx = run_dx;
+                // koko：竖排全角冒号「：」再往下移 7px，落在字格中间。/ koko: nudge the vertical fullwidth colon 7 px down to sit mid-cell.
+                if (cp == 0xff1a) dy += 7;
                 blit_upright(framebuffer, x + dx, y + cell + baseline + dy, glyph, fg, bg, s_antialias);
             }
         }
