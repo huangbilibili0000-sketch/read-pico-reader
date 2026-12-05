@@ -11,7 +11,9 @@
 #define UI_FILES_FOOTER_TOP 1096
 static inline EpdRect ui_files_storage_rect(void) { return (EpdRect){36,175,612,200}; }
 static inline EpdRect ui_files_category_rect(int i) { return (EpdRect){36+i*210,399,192,170}; }
-static inline EpdRect ui_files_transfer_rect(int i) { return (EpdRect){36,662+i*102,612,102}; }
+#define UI_FILES_TRANSFER_COUNT 5
+#define UI_FILES_TRANSFER_ROW 82
+static inline EpdRect ui_files_transfer_rect(int i) { return (EpdRect){36,662+i*UI_FILES_TRANSFER_ROW,612,UI_FILES_TRANSFER_ROW}; }
 static inline EpdRect ui_files_batch_rect(int i) {
     int x=i*684/4, end=(i+1)*684/4;
     return (EpdRect){x,UI_FILES_FOOTER_TOP,end-x,120};
@@ -19,4 +21,4 @@ static inline EpdRect ui_files_batch_rect(int i) {
 _Static_assert(UI_FILES_LIST_END < 1006, "directory ends before its pager");
 _Static_assert(1006+60 <= UI_FILES_FOOTER_TOP-8, "pager leaves footer guard");
 
-_Static_assert(662+4*102 <= UI_FILES_FOOTER_TOP-8, "Four transfer entries leave footer guard");
+_Static_assert(662+UI_FILES_TRANSFER_COUNT*UI_FILES_TRANSFER_ROW <= UI_FILES_FOOTER_TOP-8, "Transfer entries leave footer guard");

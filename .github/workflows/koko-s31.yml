@@ -1,0 +1,35 @@
+name: koko-s31
+
+on:
+  push:
+    branches: ['koko-**']
+  workflow_dispatch:
+
+jobs:
+  firmware:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v6.1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Metalio S31 package
+        shell: bash
+        run: |
+          . "$IDF_PATH/export.sh"
+          python tools/build_firmware.py --board metalio47 \
+            --idf-metalio47 "$IDF_PATH" --python "$(command -v python)" \
+            --output build/boards \
+            --s31-pie --s31-reader-panel37 --s31-shelf37 --s31-settings-short-motion --s31-early-power-key --s31-rc110-ripple
+      - name: Name the app image for the device
+        shell: bash
+        run: |
+          ver=$(python3 -c "import json;print(json.load(open('boards/metalio47/board.json'))['version'])")
+          short=${ver#0.3.3-}
+          app=$(ls build/boards/packages/metalio47/kiikoread-metalio47-*.bin | head -1)
+          mkdir -p out
+          cp "$app" "out/Metalio-S31-update_${short}.bin"
+          cp build/boards/packages/*.zip out/ 2>/dev/null || true
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: metalio-s31-firmware
+          path: out/
