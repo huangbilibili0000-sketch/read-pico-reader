@@ -4,7 +4,7 @@
  *
  * 中文：Readest 云端书库的设备端协议与后台任务：装置码登录、列出云端 EPUB、下载到书架。
  *      只负责协议与存储，不画界面；界面在 main/apps/app_readest.c。
- *      协议来自 Readest 开源服务端（readest/readest：/api/auth/device/*、/api/crosspoint/*），
+ *      协议来自 Readest 开源服务端（readest/readest 的 api/auth/device 与 api/crosspoint 路由），
  *      是官方开放给 CrossPoint 等 ESP32 阅读器的接口。
  * English: Device-side Readest cloud library: device-code sign-in, EPUB catalog and download to
  *      the shelf. Protocol and storage only; the UI lives in main/apps/app_readest.c. The protocol
