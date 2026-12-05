@@ -433,6 +433,9 @@ if(KIIKO_BOARD_METALIO47)
             set_property(SOURCE "${source}" APPEND PROPERTY COMPILE_OPTIONS "-Os")
         endif()
     endforeach()
+    # 与 Pico 相同：图标掩模表 zlib 压缩存放、首次绘制解压到 PSRAM，省下约百 KB 应用分区。
+    # As on Pico: store the icon-mask table zlib-compressed and inflate it into PSRAM on first draw.
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE KIIKO_UI_ICONS_DEFLATE=1)
 endif()
 
 target_compile_definitions(${COMPONENT_LIB} PRIVATE KIIKO_UI_LOCALIZATION=1)
