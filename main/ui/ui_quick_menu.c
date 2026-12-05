@@ -163,12 +163,10 @@ static uint8_t *save_underlay(const uint8_t *fb) {
         size_t at=(size_t)y*UI_LOCK_WIDTH+x;
         uint8_t v=ui_read_pixel(fb,x,y);
         if(at&1)saved[at/2]|=(uint8_t)(v<<4);else saved[at/2]=v;
-#endif
     }
-#if !KIIKO_BOARD_METALIO47
     return saved;
-#endif
 }
+#endif
 #if KIIKO_BOARD_METALIO47
 #else
 bool ui_quick_menu_restore(uint8_t *fb) {
