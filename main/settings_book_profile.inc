@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // 中文：koko「只改這本書」逐书设置。开启后，文字/排版/阅读显示/阅读线/章节题头五组设置存成这本书自己的
 //      TF 卡档案（/sdcard/.kiikoread/bookcfg/<路径哈希>.bin）；全局值留在 NVS 不变，关书或关掉开关时恢复。
-//      阅读字体文件本身仍是全局（换字体要重新加载字形）。
+//      阅读字体也逐书保存，开书时按这本书的选择装载。
 // English: koko per-book settings. When enabled, the five groups (text, layout, display, guide, chapter
 //      heading) live in the book's own TF profile; NVS globals stay untouched and are restored when the
-//      book closes or the switch turns off. The reading font file itself stays global.
+//      book closes or the switch turns off. The reading font is per-book too and loads on open.
 
 #define BOOK_PROFILE_DIR "/sdcard/.kiikoread/bookcfg"
 #define BOOK_PROFILE_MAGIC 0x3150424bu  // "KBP1"
@@ -16,7 +16,7 @@
     X(s_reader_default_fullscreen) X(s_reader_equal_margins) X(s_reader_hide_images) X(s_book_fonts) \
     X(s_book_vertical) X(s_book_tracking) X(s_book_reading_line) X(s_book_rule_offset) X(s_book_rule_lr) \
     X(s_book_rule_full) X(s_book_rule_saved) X(s_book_indent) X(s_book_indent_adjust) \
-    X(s_book_heading_style) X(s_book_heading_align) X(s_book_heading_size)
+    X(s_book_heading_style) X(s_book_heading_align) X(s_book_heading_size) X(s_font)
 
 #define BOOK_PROFILE_SIZE_OF(v) + sizeof(v)
 enum { BOOK_PROFILE_BYTES = 0 BOOK_PROFILE_FIELDS(BOOK_PROFILE_SIZE_OF) };
@@ -37,6 +37,7 @@ static void book_profile_unpack(const uint8_t *in) {
     BOOK_PROFILE_FIELDS(BOOK_PROFILE_UNPACK)
 #undef BOOK_PROFILE_UNPACK
     s_book_background[sizeof(s_book_background) - 1] = 0;
+    s_font[sizeof(s_font) - 1] = 0;
 }
 
 // 档名取书路径的 FNV-1a 64 位哈希。/ The file name is the FNV-1a 64-bit hash of the book path.

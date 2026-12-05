@@ -79,6 +79,21 @@ void readest_sync_close(void);
 /// 本轮下载完成的次数；界面据此通知书架重扫。/ Import counter for shelf rescans.
 unsigned readest_sync_import_count(void);
 
+/// koko：云端更靠后的阅读进度，交给主线程应用。/ koko: a further-ahead cloud position for the main thread to apply.
+typedef struct {
+    bool ready;
+    char path[400];
+    int chapter;  ///< 章节（0 起）/ Chapter, 0-based
+    int pct;      ///< 全书百分比 / Whole-book percent
+} readest_progress_t;
+/// koko：章节级进度同步。先拉云端，云端更靠后时放进结果；否则上传本机位置。push_only 只上传。
+/// network_ready_only 为真时，WiFi 没连上就直接跳过（阅读中不主动开 WiFi）。
+/// koko: chapter-level progress sync. Pull first and queue a further-ahead cloud position; otherwise push the
+/// local one. push_only only uploads. With network_ready_only, skip unless WiFi is already up.
+esp_err_t readest_sync_progress(const char* path, int chapter, int pct, bool push_only, bool network_ready_only);
+/// 取走待应用的云端进度（只返回一次）。/ Take a pending cloud position (returned once).
+bool readest_sync_progress_take(readest_progress_t* out);
+
 // ---- 纯函数（宿主测试可单独编译）/ Pure helpers (host-testable) -----------------
 /// 由书名生成安全文件名（去掉 / \ : * ? " < > | 与 ..），附加 .epub。
 /// Build a safe file name from a title, appending .epub.

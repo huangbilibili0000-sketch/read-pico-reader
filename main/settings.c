@@ -60,7 +60,7 @@ static bool book_profile_key(const char *key) {
         "bk_px","bk_weight","bk_wfine","bk_aa","bk_bg","rd_immersive","rd_full_start","rd_equal","rd_no_image",
         "bk_line","bk_line_full","bk_para_full","bk_para","bk_margin","bk_margin_y","bk_track","bk_indent",
         "bk_indent_adj","bk_rule","bk_rule_y","bk_rule_x","bk_rule_full","bk_rule_saved","bk_fonts","bk_vert",
-        "bk_heading","bk_head_v2","bk_head_size"};
+        "bk_heading","bk_head_v2","bk_head_size","font"};
     if (!key) return false;
     for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) if (!strcmp(key, keys[i])) return true;
     return false;

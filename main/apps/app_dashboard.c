@@ -435,12 +435,14 @@ static void fit(char *text,int px,int width) {
         size_t n=strlen(text)-1;while(n&&((uint8_t)text[n]&0xc0)==0x80)--n;text[n]=0;
     }
 }
+// koko：首页文字加深——灰字墨色约加深一半，白字（反白）不变。/ koko: darker home text; gray ink roughly halves, white stays.
+static uint8_t home_ink(uint8_t gray) { return gray >= 0xf0 ? gray : (uint8_t)(gray * 55 / 100); }
 static void label(uint8_t *fb,int x,int y,int px,const char *text,enum EpdFontFlags align,uint8_t gray) {
     if (gray >= 0xf0) ui_text_fixed_vc(fb,x,y,px,text,align,true);
-    else ui_text_fixed_ink_vc(fb,x,y,px,text,align,gray);
+    else ui_text_fixed_ink_vc(fb,x,y,px,text,align,home_ink(gray));
 }
 static void label_on(uint8_t *fb,int x,int y,int px,const char *text,enum EpdFontFlags align,uint8_t gray,uint8_t background) {
-    ui_text_fixed_context_aa_vc(fb,x,y,px,text,text,align,gray,background);
+    ui_text_fixed_context_aa_vc(fb,x,y,px,text,text,align,home_ink(gray),background);
 }
 // 三像素边线均向内加粗，保持点击及局部刷新边界。/ Three-pixel rules grow inward, preserving hit and dirty bounds.
 static void home_frame(uint8_t *fb,EpdRect box,int radius) {
@@ -668,7 +670,7 @@ static void render_root(uint8_t *fb) {
 #endif
     ui_nav_status(fb);ui_text(fb,36,91,52,"首页",EPD_DRAW_ALIGN_LEFT,false);
     char value[80];unsigned seconds=today_seconds();
-    snprintf(value,sizeof(value),"%u 分钟",seconds/60);fit(value,24,180);label(fb,490,118,24,value,EPD_DRAW_ALIGN_RIGHT,0x30);
+    snprintf(value,sizeof(value),"%u 分钟",seconds/60);fit(value,27,180);label(fb,490,118,27,value,EPD_DRAW_ALIGN_RIGHT,0x30);
     ring(fb,540,118,30,7,seconds,app_settings_home_goal_minutes()*60);
     if(s_avatar_ready)ui_wallpaper_draw_avatar(fb,s_avatar,(EpdRect){588,88,60,60},30);
     else {epd_fill_circle(618,118,30,0x30,fb);label(fb,618,118,30,"K",EPD_DRAW_ALIGN_CENTER,0xff);}
@@ -684,11 +686,11 @@ static void render_root(uint8_t *fb) {
         int x=side?648:36;epd_fill_circle(x,252,14,UI_ROOT_GRAY,fb);circle_frame(fb,x,252,14);
         ui_fill_rect_fast((EpdRect){side?x:0,237,side?36:36,30},UI_ROOT_GRAY,fb);
     }
-    label_on(fb,60,222,24,"最近阅读",EPD_DRAW_ALIGN_LEFT,0x60,card_gray);
+    label_on(fb,60,222,27,"最近阅读",EPD_DRAW_ALIGN_LEFT,0x60,card_gray);
     if(s_excerpt[0]) {
         char quote[BOOK_EXCERPT_CAP+12];snprintf(quote,sizeof(quote),"“%s”",s_excerpt);
-        int px=22;while(px>16&&ui_text_fixed_width_px(px,quote)>426)--px;
-        if(ui_text_fixed_width_px(px,quote)<=426)label_on(fb,622,222,px,quote,EPD_DRAW_ALIGN_RIGHT,0x60,card_gray);
+        int px=24;while(px>16&&ui_text_fixed_width_px(px,quote)>400)--px;
+        if(ui_text_fixed_width_px(px,quote)<=400)label_on(fb,622,222,px,quote,EPD_DRAW_ALIGN_RIGHT,0x60,card_gray);
     }
     ui_draw_separator(fb,252,66,552,0x50);
     HOME_STAGE("card_top");
@@ -698,33 +700,33 @@ static void render_root(uint8_t *fb) {
         // Lift the cover4px while holding any part of the card; keep its frame still without extra boxes/full refreshes.
         draw_cover(fb,b,(EpdRect){60,continue_card_pressed()?274:278,176,240});
         int rows=title_lines(fb,b->title,card_gray);
-        if(b->author[0]) {char author[128];snprintf(author,sizeof(author),"%s",b->author);fit(author,25,358);label_on(fb,264,rows==2?406:367,25,author,EPD_DRAW_ALIGN_LEFT,0x50,card_gray);}
+        if(b->author[0]) {char author[128];snprintf(author,sizeof(author),"%s",b->author);fit(author,27,358);label_on(fb,264,rows==2?406:367,27,author,EPD_DRAW_ALIGN_LEFT,0x50,card_gray);}
         snprintf(value,sizeof(value),"已读 %u%%",b->has_progress?b->progress.pct:0);
-        label_on(fb,264,482,27,value,EPD_DRAW_ALIGN_LEFT,0x20,card_gray);
-        label_on(fb,622,482,24,"继续阅读 ›",EPD_DRAW_ALIGN_RIGHT,0,card_gray);
+        label_on(fb,264,480,29,value,EPD_DRAW_ALIGN_LEFT,0x20,card_gray);
+        label_on(fb,622,480,27,"继续阅读 ›",EPD_DRAW_ALIGN_RIGHT,0,card_gray);
         EpdRect track={264,511,358,7};ui_fill_round_rect(fb,track,3,0xcc);
         track.width=358*(b->has_progress?b->progress.pct:0)/100;if(track.width)ui_fill_round_rect(fb,track,3,0x30);
-    } else label_on(fb,342,410,23,"现在到书架正式开始读一本书吧～",EPD_DRAW_ALIGN_CENTER,0x60,card_gray);
+    } else label_on(fb,342,410,26,"现在到书架正式开始读一本书吧～",EPD_DRAW_ALIGN_CENTER,0x60,card_gray);
     HOME_STAGE("card_body");
     ui_draw_separator(fb,606,36,612,0x50);
     if(app_settings_home_component()==APP_HOME_FOLDER) {
         ui_home_folder_draw(fb,s_folder,s_folder_fast,(EpdRect){24,604,320,350});
-        label(fb,184,985,22,"最近阅读",EPD_DRAW_ALIGN_CENTER,0x50);
+        label(fb,184,985,25,"最近阅读",EPD_DRAW_ALIGN_CENTER,0x50);
     } else {
         clock_draw_region(fb,(EpdRect){24,640,320,350},&s_date,app_settings_main_fast_refresh(),clock_style(app_settings_home_component()),(EpdRect){24,640,320,326},s_widget_phase);
-        label(fb,184,985,22,component_name(app_settings_home_component()),EPD_DRAW_ALIGN_CENTER,0x50);
+        label(fb,184,985,25,component_name(app_settings_home_component()),EPD_DRAW_ALIGN_CENTER,0x50);
     }
     HOME_STAGE("component");
     if(s_reading_days_valid) {
         static const char *const wd[]={"星期日","星期一","星期二","星期三","星期四","星期五","星期六"};
         snprintf(value,sizeof(value),"%d月%d日",s_date.tm_mon+1,s_date.tm_mday);
-        label(fb,354,665,30,value,EPD_DRAW_ALIGN_LEFT,0);
-        label(fb,642,665,24,wd[s_date.tm_wday],EPD_DRAW_ALIGN_RIGHT,0x50);
+        label(fb,354,665,32,value,EPD_DRAW_ALIGN_LEFT,0);
+        label(fb,642,665,27,wd[s_date.tm_wday],EPD_DRAW_ALIGN_RIGHT,0x50);
         int start=(s_date.tm_wday+7-(s_date.tm_mday-1)%7)%7;
         int rows=(start+month_length(&s_date)+6)/7;
         calendar(fb,375,754,42,rows==6?38:48,26,app_settings_home_goal_minutes()*60);
-    } else label(fb,496,754,22,"请先设置日期与时间",EPD_DRAW_ALIGN_CENTER,0x60);
-    label(fb,642,985,22,"· 已闭环",EPD_DRAW_ALIGN_RIGHT,0x50);
+    } else label(fb,496,754,25,"请先设置日期与时间",EPD_DRAW_ALIGN_CENTER,0x60);
+    label(fb,642,985,25,"· 已闭环",EPD_DRAW_ALIGN_RIGHT,0x50);
     HOME_STAGE("calendar");
     ui_nav_draw(fb,0);
     HOME_STAGE("nav");

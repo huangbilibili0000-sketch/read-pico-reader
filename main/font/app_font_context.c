@@ -111,8 +111,28 @@ static bool activate(const char* path) {
     return ttf_font_open_builtin() == ESP_OK;
 }
 
+// koko：阅读时另外载入系统字体到 UI 槽，设置面板、书名等界面文字就不会跟着书的阅读字体变。
+// koko: while reading, also load the system face into the UI slot so panels and titles keep the system
+// face instead of following the book's reading font.
+static void ui_face_update(bool reading) {
+#if KIIKO_BOARD_METALIO47
+    bool on = false;
+    if (reading && !pico_boot_recovery() && !app_sleep_media_pending() && read_pico_sd_io_ready()) {
+        const char *chosen = app_settings_system_font_path();
+        struct stat st;
+        if (chosen[0] && !ttf_font_path_is_builtin(chosen) && strcmp(chosen, ttf_font_path()) && font_file(chosen, &st))
+            on = ttf_font_open_ui(chosen) == ESP_OK;
+    }
+    ui_text_set_ui_face(on);
+    if (on) ui_text_set_system_font(true);
+#else
+    (void)reading;
+#endif
+}
+
 bool app_font_activate_system(void) {
     s_reading = false;
+    ui_face_update(false);
     ttf_set_stroke_adjust(0);
     ttf_set_antialias(true);
     const char* chosen = app_settings_system_font_path();
@@ -136,6 +156,7 @@ bool app_font_activate_reading(void) {
     bool changed = activate(ttf_font_path_is_builtin(saved) ? TTF_FONT_BUILTIN : saved);
     ui_text_set_system_font(false);
     ui_text_set_system_scale(false);
+    ui_face_update(true);
     ui_nav_status_font_context(true, changed);
     return changed;
 }
@@ -185,5 +206,6 @@ void app_font_end_lock(const app_lock_font_t *saved) {
     ui_text_set_system_font(!s_reading && !pico_boot_recovery() && chosen[0] &&
                            !strcmp(chosen, ttf_font_path()) && !ttf_font_is_builtin());
     ui_text_set_system_scale(!s_reading);
+    ui_face_update(s_reading);
     ui_nav_status_font_context(s_reading, false);
 }

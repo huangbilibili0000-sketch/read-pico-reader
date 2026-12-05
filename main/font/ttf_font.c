@@ -974,6 +974,12 @@ static bool enqueue_composite_children(
 
 /* ---- gvar 变体 / gvar variation ---- */
 static int s_stroke_adjust;
+#if KIIKO_BOARD_METALIO47
+// koko：阅读字重不作用于系统界面字体槽。/ koko: the reading weight never applies to the system UI slot.
+#define TTF_STROKE_NOW (s_cur == &s_slots[TTF_FONT_SLOT_UI] ? 0 : s_stroke_adjust)
+#else
+#define TTF_STROKE_NOW s_stroke_adjust
+#endif
 
 static int clamp_weight(int wght) {
     if (wght < wght_min) return wght_min;
@@ -2023,7 +2029,7 @@ static glyph_entry_t* cache_lookup(uint32_t codepoint, int size) {
     unsigned bucket = cache_bucket(codepoint, size);
     for (glyph_entry_t* entry = cache_buckets[bucket]; entry != NULL; entry = entry->hash_next) {
         if (entry->codepoint == codepoint && entry->size == (uint8_t)size
-            && entry->weight == (uint16_t)current_weight && entry->stroke == s_stroke_adjust) {
+            && entry->weight == (uint16_t)current_weight && entry->stroke == TTF_STROKE_NOW) {
             lru_touch(entry);
             return entry;
         }
@@ -2124,8 +2130,9 @@ static glyph_entry_t* rasterize_glyph(uint32_t codepoint, int pixel_height) {
         );
     }
 
-    if (bitmap_bytes && s_stroke_adjust) {
-        int pad=((s_stroke_adjust<0?-s_stroke_adjust:s_stroke_adjust)+15)/16;
+    if (bitmap_bytes && TTF_STROKE_NOW) {
+        const int stroke_now = TTF_STROKE_NOW;
+        int pad=((stroke_now<0?-stroke_now:stroke_now)+15)/16;
         size_t adjusted_bytes = (size_t)(width + 2*pad) * (height + 2*pad);
         uint8_t *adjusted = heap_caps_malloc(adjusted_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (!adjusted) {
@@ -2133,7 +2140,7 @@ static glyph_entry_t* rasterize_glyph(uint32_t codepoint, int pixel_height) {
             heap_caps_free(entry);
             return NULL;
         }
-        ttf_stroke_filter_fine(adjusted, entry->bitmap, width, height, pixel_height, s_stroke_adjust);
+        ttf_stroke_filter_fine(adjusted, entry->bitmap, width, height, pixel_height, stroke_now);
         heap_caps_free(entry->bitmap);
         entry->bitmap = adjusted;
         width += 2*pad; height += 2*pad; x0 -= pad; y0 -= pad;
@@ -2153,7 +2160,7 @@ static glyph_entry_t* rasterize_glyph(uint32_t codepoint, int pixel_height) {
     entry->codepoint = codepoint;
     entry->size = (uint8_t)pixel_height;
     entry->weight = (uint16_t)current_weight;
-    entry->stroke = (int8_t)s_stroke_adjust;
+    entry->stroke = (int8_t)TTF_STROKE_NOW;
     entry->width = (int16_t)width;
     entry->height = (int16_t)height;
     entry->left = (int16_t)x0;
@@ -2337,7 +2344,7 @@ bool ttf_font_has_text(const char *text) {
 // current slot alone would miss the embedded ones.
 void ttf_set_weight(int wght) {
     int w = clamp_weight(wght);
-    for (int i = 0; i < TTF_FONT_SLOTS; i++) {
+    for (int i = 0; i < TTF_FONT_EMBED_END; i++) {
         s_slots[i].f_weight = w;
     }
 }
@@ -2687,7 +2694,7 @@ size_t ttf_font_cache_clear_all(void) {
 void ttf_font_close_embedded(void) {
     ttf_font_slots_init();
     int keep = s_cur_index;
-    for (int i = TTF_FONT_SLOT_SYSTEM + 1; i < TTF_FONT_SLOTS; i++) {
+    for (int i = TTF_FONT_SLOT_SYSTEM + 1; i < TTF_FONT_EMBED_END; i++) {
         if (!s_slots[i].f_used) continue;
         s_cur_index = i;
         s_cur = &s_slots[i];
@@ -2709,7 +2716,7 @@ int ttf_font_open_mem(uint8_t* data, size_t len, const char* label) {
     }
 
     int slot = -1;
-    for (int i = TTF_FONT_SLOT_SYSTEM + 1; i < TTF_FONT_SLOTS; i++) {
+    for (int i = TTF_FONT_SLOT_SYSTEM + 1; i < TTF_FONT_EMBED_END; i++) {
         if (!s_slots[i].f_used) {
             slot = i;
             break;
@@ -2829,6 +2836,41 @@ esp_err_t ttf_font_open_builtin(void) {
     return err;
 }
 
+#if KIIKO_BOARD_METALIO47
+// koko：UI 槽单独装载，失败不回退内建、不碰 0 号阅读字体。/ koko: dedicated UI-slot load; failures neither fall back nor touch slot 0.
+esp_err_t ttf_font_open_ui(const char *path) {
+    ttf_font_slots_init();
+    if (!path || !path[0] || ttf_font_path_is_builtin(path)) { ttf_font_close_ui(); return ESP_ERR_INVALID_ARG; }
+    ttf_slot_t *ui = &s_slots[TTF_FONT_SLOT_UI];
+    if (ui->f_ready && !ui->f_io_suspended && !strcmp(ui->f_path, path)) return ESP_OK;
+    int keep = slot_lend(TTF_FONT_SLOT_UI);
+    unload_here();
+    esp_err_t err = ESP_ERR_NO_MEM;
+    if (ensure_work()) {
+        s_cur->f_used = true;
+        s_cur->f_weight = 0;
+        font_fd = open_font_file(path);
+        err = font_fd < 0 ? ESP_ERR_NOT_FOUND : load_opened_font();
+        if (err != ESP_OK) { unload_here(); s_cur->f_used = false; }
+    }
+    s_cur_index = keep;
+    s_cur = &s_slots[keep];
+    return err;
+}
+void ttf_font_close_ui(void) {
+    ttf_font_slots_init();
+    if (!s_slots[TTF_FONT_SLOT_UI].f_used && !s_slots[TTF_FONT_SLOT_UI].f_ready) return;
+    int keep = slot_lend(TTF_FONT_SLOT_UI);
+    unload_here();
+    s_cur->f_used = false;
+    if (keep == TTF_FONT_SLOT_UI) keep = TTF_FONT_SLOT_SYSTEM;
+    s_cur_index = keep;
+    s_cur = &s_slots[keep];
+}
+bool ttf_font_ui_ready(void) { return s_slots[TTF_FONT_SLOT_UI].f_ready; }
+const char *ttf_font_ui_path(void) { return s_slots[TTF_FONT_SLOT_UI].f_path; }
+#endif
+
 esp_err_t ttf_font_open(const char* path) {
     ttf_font_slots_init();
     int keep = slot_lend(TTF_FONT_SLOT_SYSTEM);
@@ -2911,9 +2953,9 @@ bool ttf_font_draw_with_path(const char *path, ttf_face_draw_fn draw, void *cont
     int slot = TTF_FONT_SLOT_SYSTEM;
     const bool borrowed = !ttf_font_ready() || strcmp(path, ttf_font_path());
     if (borrowed) {
-        for (slot = TTF_FONT_SLOT_SYSTEM + 1; slot < TTF_FONT_SLOTS; ++slot)
+        for (slot = TTF_FONT_SLOT_SYSTEM + 1; slot < TTF_FONT_EMBED_END; ++slot)
             if (!s_slots[slot].f_used) break;
-        if (slot == TTF_FONT_SLOTS) return false;
+        if (slot == TTF_FONT_EMBED_END) return false;
     }
     const int saved_weight = s_slots[slot].f_weight;
     const int keep = slot_lend(slot);

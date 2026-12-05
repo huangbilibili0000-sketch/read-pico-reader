@@ -43,7 +43,16 @@ typedef struct {
 
 /// 同时驻留的字体数。0 号槽固定给系统字体，1..N 按需装载书籍内嵌字体。
 /// Resident faces. Slot 0 is always the system face; slots 1..N hold embedded book faces.
+#if KIIKO_BOARD_METALIO47
+/// koko：4 号槽留给阅读时的系统界面字体（设置面板、书名用），书内字体只用 1..3。
+/// koko: slot 4 keeps the system UI face during reading (panels, titles); embedded book faces use 1..3.
+#define TTF_FONT_SLOTS 5
+#define TTF_FONT_SLOT_UI 4
+#define TTF_FONT_EMBED_END TTF_FONT_SLOT_UI
+#else
 #define TTF_FONT_SLOTS 4
+#define TTF_FONT_EMBED_END TTF_FONT_SLOTS
+#endif
 #define TTF_FONT_SLOT_SYSTEM 0
 
 /// 初始化全部槽位；可重复调用。/ Initialise every slot; idempotent.
@@ -64,6 +73,14 @@ bool ttf_font_slot_has_text(int slot, const char* text);
 /// 关闭 0 号以外的所有槽并释放其字节，游标回到系统字体。
 /// Close every slot but 0, free its bytes, and put the cursor back on the system face.
 void ttf_font_close_embedded(void);
+#if KIIKO_BOARD_METALIO47
+/// koko：把系统界面字体装进 UI 槽（文件按需读取）；失败时 UI 槽保持空，不影响阅读字体。
+/// koko: load the system UI face into the UI slot (file-backed); on failure the slot stays empty and the reading face is untouched.
+esp_err_t ttf_font_open_ui(const char *path);
+void ttf_font_close_ui(void);
+bool ttf_font_ui_ready(void);
+const char *ttf_font_ui_path(void);
+#endif
 
 /// 灰阶字覆盖率伽马。小于 1 抬中间覆盖率，抗锯齿边缘更深；满墨仍是 0。
 /// Coverage gamma for gray glyphs. Below 1 lifts mid coverage so AA edges are darker; full ink stays 0.

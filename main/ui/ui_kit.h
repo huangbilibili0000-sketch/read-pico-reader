@@ -110,6 +110,10 @@ void ui_draw_liquid_shelf_rail(uint8_t *framebuffer, EpdRect rect);
 /// 系统页面字号放大 1.2 倍；阅读正文保持原字号。/ Enlarge system text by 1.2x while preserving reader text size.
 void ui_text_set_system_scale(bool enabled);
 void ui_text_set_system_font(bool enabled);
+#if KIIKO_BOARD_METALIO47
+/// koko：阅读时界面文字改走系统字体槽（需已装载）。/ koko: route UI text to the loaded system UI slot while reading.
+void ui_text_set_ui_face(bool enabled);
+#endif
 int ui_text_effective_px(int px);
 /// 按系统字号绘制单行文字，按字形真实边界适配控件；不打开第二份字体。
 /// Scale one line to the UI preference, fitting native glyphs within a control without loading another face.

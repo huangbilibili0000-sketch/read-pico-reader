@@ -33,8 +33,6 @@ static app_redraw_t rc_toggle_book_profile(app_ctx_t*ctx){
         return APP_REDRAW_PAGE;
     }
     reader_apply_layout_state();
-    app_font_activate_reading();
-    if(app_settings_book_fonts()!=s_book_fonts_applied){s_book_fonts_applied=app_settings_book_fonts();book_set_embedded_fonts(s_book_fonts_applied);}
     copy_text(s_reader_notice,sizeof(s_reader_notice),on?"已開啟：設定只套用這本書":"已關閉：回到全部書共用設定");
     s_reader_notice_until=esp_timer_get_time()/1000+1800;
     s_profile_reload_pending=true;

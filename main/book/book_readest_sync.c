@@ -52,6 +52,7 @@
 #define READEST_CODE_PATH "/api/auth/device/code"
 #define READEST_TOKEN_PATH "/api/auth/device/token"
 #define READEST_BOOKS_PATH "/api/crosspoint/books"
+#define READEST_PROGRESS_PATH "/api/crosspoint/syncs/progress"
 #define READEST_PER_PAGE 20
 #define READEST_HTTP_TIMEOUT_MS 10000
 #define READEST_DOWNLOAD_TIMEOUT_MS 30000
@@ -97,6 +98,7 @@ static atomic_int s_book_count;
 static int s_work_mode, s_work_arg;
 static int s_active_index = -1;
 static char s_http_error[96];
+static bool s_http_put;  // koko：进度上传用 PUT / koko: progress upload uses PUT
 static char s_download_error[96];
 
 /* ---- 状态发布 / status publishing ---- */
@@ -284,7 +286,7 @@ static bool http_request(const char* url, const char* body, bool bearer, char* r
     }
     if (body) {
         esp_http_client_set_header(client, "Content-Type", "application/json");
-        esp_http_client_set_method(client, HTTP_METHOD_POST);
+        esp_http_client_set_method(client, s_http_put ? HTTP_METHOD_PUT : HTTP_METHOD_POST);
         esp_http_client_set_post_field(client, body, (int)strlen(body));
     } else {
         esp_http_client_set_method(client, HTTP_METHOD_GET);
@@ -772,22 +774,175 @@ finish:
 }
 
 /* ---- 后台任务 / worker ---- */
+/* ---- koko：阅读进度同步 / koko: reading-progress sync ---- */
+// 文档 ID 是 KOReader 的局部 MD5（Readest 的 book_hash）；位置用 /body/DocFragment[章节+1]，章节级同步。
+// The document id is KOReader's partial MD5 (Readest's book_hash); positions use /body/DocFragment[chapter+1],
+// i.e. chapter-level sync.
+typedef struct { uint32_t a, b, c, d; uint64_t bytes; uint8_t block[64]; size_t fill; } md5_t;
+static uint32_t md5_rol(uint32_t x, int c) { return (x << c) | (x >> (32 - c)); }
+static void md5_block(md5_t* m, const uint8_t* p) {
+    static const uint32_t K[64] = {
+        0xd76aa478,0xe8c7b756,0x242070db,0xc1bdceee,0xf57c0faf,0x4787c62a,0xa8304613,0xfd469501,
+        0x698098d8,0x8b44f7af,0xffff5bb1,0x895cd7be,0x6b901122,0xfd987193,0xa679438e,0x49b40821,
+        0xf61e2562,0xc040b340,0x265e5a51,0xe9b6c7aa,0xd62f105d,0x02441453,0xd8a1e681,0xe7d3fbc8,
+        0x21e1cde6,0xc33707d6,0xf4d50d87,0x455a14ed,0xa9e3e905,0xfcefa3f8,0x676f02d9,0x8d2a4c8a,
+        0xfffa3942,0x8771f681,0x6d9d6122,0xfde5380c,0xa4beea44,0x4bdecfa9,0xf6bb4b60,0xbebfbc70,
+        0x289b7ec6,0xeaa127fa,0xd4ef3085,0x04881d05,0xd9d4d039,0xe6db99e5,0x1fa27cf8,0xc4ac5665,
+        0xf4292244,0x432aff97,0xab9423a7,0xfc93a039,0x655b59c3,0x8f0ccc92,0xffeff47d,0x85845dd1,
+        0x6fa87e4f,0xfe2ce6e0,0xa3014314,0x4e0811a1,0xf7537e82,0xbd3af235,0x2ad7d2bb,0xeb86d391};
+    static const uint8_t R[64] = {7,12,17,22,7,12,17,22,7,12,17,22,7,12,17,22,5,9,14,20,5,9,14,20,5,9,14,20,5,9,14,20,
+                                  4,11,16,23,4,11,16,23,4,11,16,23,4,11,16,23,6,10,15,21,6,10,15,21,6,10,15,21,6,10,15,21};
+    uint32_t w[16];
+    for (int i = 0; i < 16; ++i) w[i] = (uint32_t)p[i*4] | ((uint32_t)p[i*4+1] << 8) | ((uint32_t)p[i*4+2] << 16) | ((uint32_t)p[i*4+3] << 24);
+    uint32_t a = m->a, b = m->b, c = m->c, d = m->d;
+    for (int i = 0; i < 64; ++i) {
+        uint32_t f; int g;
+        if (i < 16) { f = (b & c) | (~b & d); g = i; }
+        else if (i < 32) { f = (d & b) | (~d & c); g = (5 * i + 1) & 15; }
+        else if (i < 48) { f = b ^ c ^ d; g = (3 * i + 5) & 15; }
+        else { f = c ^ (b | ~d); g = (7 * i) & 15; }
+        uint32_t t = d; d = c; c = b;
+        b = b + md5_rol(a + f + K[i] + w[g], R[i]);
+        a = t;
+    }
+    m->a += a; m->b += b; m->c += c; m->d += d;
+}
+static void md5_init(md5_t* m) { memset(m, 0, sizeof(*m)); m->a = 0x67452301; m->b = 0xefcdab89; m->c = 0x98badcfe; m->d = 0x10325476; }
+static void md5_update(md5_t* m, const uint8_t* p, size_t n) {
+    m->bytes += n;
+    while (n) {
+        size_t take = 64 - m->fill; if (take > n) take = n;
+        memcpy(m->block + m->fill, p, take); m->fill += take; p += take; n -= take;
+        if (m->fill == 64) { md5_block(m, m->block); m->fill = 0; }
+    }
+}
+static void md5_hex(md5_t* m, char out[33]) {
+    uint64_t bits = m->bytes * 8;
+    uint8_t pad = 0x80, zero = 0;
+    md5_update(m, &pad, 1);
+    while (m->fill != 56) md5_update(m, &zero, 1);
+    uint8_t len[8];
+    for (int i = 0; i < 8; ++i) len[i] = (uint8_t)(bits >> (8 * i));
+    md5_update(m, len, 8);
+    const uint32_t v[4] = {m->a, m->b, m->c, m->d};
+    for (int i = 0; i < 16; ++i) snprintf(out + i * 2, 3, "%02x", (unsigned)((v[i / 4] >> (8 * (i % 4))) & 0xff));
+}
+// KOReader partialMD5：在 256、1K、4K…（1024<<2i）处各取 1KB，读到文件尾为止。
+// KOReader partialMD5: hash 1 KB at 256, 1K, 4K, ... (1024 << 2i) until end of file.
+static bool partial_md5(const char* path, char out[33]) {
+    FILE* file = fopen(path, "rb");
+    if (!file) return false;
+    md5_t m; md5_init(&m);
+    uint8_t buf[1024];
+    for (int i = -1; i <= 10; ++i) {
+        long offset = i < 0 ? 256L : (1024L << (2 * i));
+        if (fseek(file, offset, SEEK_SET) != 0) break;
+        size_t got = fread(buf, 1, sizeof(buf), file);
+        if (!got) break;
+        md5_update(&m, buf, got);
+    }
+    fclose(file);
+    md5_hex(&m, out);
+    return true;
+}
+
+typedef struct {
+    char path[sizeof(((readest_progress_t*)0)->path)];
+    int chapter, pct;
+    bool push_only;
+} progress_req_t;
+static progress_req_t s_preq;
+static readest_progress_t s_pres;
+
+static bool progress_parse_chapter(const char* xpointer, int* chapter) {
+    const char* p = xpointer ? strstr(xpointer, "DocFragment[") : NULL;
+    if (!p) return false;
+    int n = atoi(p + 12);
+    if (n < 1) return false;
+    *chapter = n - 1;
+    return true;
+}
+
+static bool progress_push(const char* doc, int chapter, int pct) {
+    char body[192];
+    snprintf(body, sizeof(body), "{\"document\":\"%s\",\"progress\":\"/body/DocFragment[%d]\",\"percentage\":%.4f}",
+             doc, chapter + 1, (pct < 0 ? 0 : pct > 100 ? 100 : pct) / 100.0);
+    char response[256];
+    int status = 0;
+    s_http_put = true;
+    bool ok = http_request(READEST_BASE_URL READEST_PROGRESS_PATH, body, true, response, sizeof(response), &status);
+    s_http_put = false;
+    return ok && status == 200;
+}
+
+// 先拉云端：云端更靠后就交给主线程跳过去；否则（或云端没有）上传本机位置。
+// Pull first: when the cloud is further ahead hand it to the main thread; otherwise (or with no remote) push.
+static void progress_job(void) {
+    progress_req_t req;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    req = s_preq;
+    xSemaphoreGive(s_lock);
+    char doc[33];
+    if (!s_state.key[0] || !partial_md5(req.path, doc)) return;
+    if (!req.push_only) {
+        char url[200];
+        snprintf(url, sizeof(url), READEST_BASE_URL READEST_PROGRESS_PATH "/%s", doc);
+        char* response = heap_caps_calloc(1, READEST_RESPONSE_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!response) return;
+        int status = 0;
+        bool ok = http_request(url, NULL, true, response, READEST_RESPONSE_MAX, &status);
+        if (ok && status == 401) { heap_caps_free(response); forget_key(); return; }
+        if (ok && status == 200) {
+            cJSON* root = cJSON_Parse(response);
+            cJSON* pct = root ? cJSON_GetObjectItem(root, "percentage") : NULL;
+            int chapter = 0;
+            if (root && progress_parse_chapter(json_string(root, "progress"), &chapter) && cJSON_IsNumber(pct)) {
+                int remote = (int)(pct->valuedouble * 100.0 + 0.5);
+                if (remote > req.pct + 1 && chapter >= req.chapter) {
+                    xSemaphoreTake(s_lock, portMAX_DELAY);
+                    snprintf(s_pres.path, sizeof(s_pres.path), "%s", req.path);
+                    s_pres.chapter = chapter;
+                    s_pres.pct = remote;
+                    s_pres.ready = true;
+                    xSemaphoreGive(s_lock);
+                    cJSON_Delete(root);
+                    heap_caps_free(response);
+                    return;
+                }
+                if (remote >= req.pct - 1 && remote <= req.pct + 1 && chapter == req.chapter) {
+                    cJSON_Delete(root); heap_caps_free(response); return;  // 已一致 / already in step
+                }
+            }
+            if (root) cJSON_Delete(root);
+        } else if (!ok || status != 404) {
+            heap_caps_free(response);
+            return;
+        }
+        heap_caps_free(response);
+    }
+    (void)progress_push(doc, req.chapter, req.pct);
+}
+
 static void worker(void* argument) {
     (void)argument;
     int mode = s_work_mode, arg = s_work_arg;
     if (mode == 1) {
         download_one(arg);
+    } else if (mode == 2) {
+        progress_job();
     } else if (ensure_network()) {
         if (!s_state.key[0]) link_device();
         if (s_state.key[0] && !s_cancel) list_books(arg);
     }
-    if (s_cancel) publish(READEST_SYNC_CANCELLED, "已取消");
-    if (s_lock) xSemaphoreTake(s_lock, portMAX_DELAY);
-    s_status.busy = false;
-    if (s_status.state != READEST_SYNC_FAILED && s_status.state != READEST_SYNC_CANCELLED)
-        s_status.state = READEST_SYNC_DONE;
-    ++s_status.revision;
-    if (s_lock) xSemaphoreGive(s_lock);
+    if (mode != 2) {
+        if (s_cancel) publish(READEST_SYNC_CANCELLED, "已取消");
+        if (s_lock) xSemaphoreTake(s_lock, portMAX_DELAY);
+        s_status.busy = false;
+        if (s_status.state != READEST_SYNC_FAILED && s_status.state != READEST_SYNC_CANCELLED)
+            s_status.state = READEST_SYNC_DONE;
+        ++s_status.revision;
+        if (s_lock) xSemaphoreGive(s_lock);
+    }
     s_running = false;
     xSemaphoreGive(s_done);
     vTaskDelete(NULL);
@@ -813,20 +968,23 @@ static esp_err_t start_work(int mode, int arg) {
     }
     if (!s_state.root[0]) load_root();
     if (!s_state.root[0]) {
-        publish(READEST_SYNC_FAILED, "没有可用的存储");
+        if (mode != 2) publish(READEST_SYNC_FAILED, "没有可用的存储");
         return ESP_ERR_NOT_FOUND;
     }
     s_linked = state_load();
+    if (mode == 2 && !s_state.key[0]) return ESP_ERR_INVALID_STATE;  // koko：未登录不同步进度 / koko: no key, no sync
     s_cancel = false;
     s_work_mode = mode;
     s_work_arg = arg;
     while (xSemaphoreTake(s_done, 0) == pdTRUE) {
     }
-    xSemaphoreTake(s_lock, portMAX_DELAY);
-    s_status.state = mode ? READEST_SYNC_DOWNLOADING : (s_state.key[0] ? READEST_SYNC_LISTING : READEST_SYNC_LINKING);
-    s_status.busy = true;
-    ++s_status.revision;
-    xSemaphoreGive(s_lock);
+    if (mode != 2) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        s_status.state = mode ? READEST_SYNC_DOWNLOADING : (s_state.key[0] ? READEST_SYNC_LISTING : READEST_SYNC_LINKING);
+        s_status.busy = true;
+        ++s_status.revision;
+        xSemaphoreGive(s_lock);
+    }
     s_running = true;
     if (xTaskCreate(worker, "readest_sync", 24576, NULL, 5, &s_task) != pdPASS) {
         s_running = false;
@@ -912,3 +1070,30 @@ void readest_sync_close(void) {
 }
 
 unsigned readest_sync_import_count(void) { return s_import_count; }
+
+esp_err_t readest_sync_progress(const char* path, int chapter, int pct, bool push_only, bool network_ready_only) {
+    if (!path || !path[0] || chapter < 0) return ESP_ERR_INVALID_ARG;
+    if (network_ready_only) {
+        read_pico_transfer_status_t status;
+        read_pico_transfer_get_status(&status);
+        if (!status.network_ready) return ESP_ERR_INVALID_STATE;
+    }
+    init_once();
+    if (!s_lock || s_running) return ESP_ERR_INVALID_STATE;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    snprintf(s_preq.path, sizeof(s_preq.path), "%s", path);
+    s_preq.chapter = chapter;
+    s_preq.pct = pct;
+    s_preq.push_only = push_only;
+    xSemaphoreGive(s_lock);
+    return start_work(2, 0);
+}
+
+bool readest_sync_progress_take(readest_progress_t* out) {
+    if (!s_lock || !out) return false;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    bool ready = s_pres.ready;
+    if (ready) { *out = s_pres; s_pres.ready = false; }
+    xSemaphoreGive(s_lock);
+    return ready;
+}

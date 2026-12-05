@@ -30,6 +30,24 @@
 #include "ui_glass.h"
 #include "settings.h"
 
+/* ---- koko：阅读时界面文字改用系统字体槽 / koko: UI text uses the system UI slot while reading ---- */
+#if KIIKO_BOARD_METALIO47
+static bool s_ui_face;
+void ui_text_set_ui_face(bool enabled) { s_ui_face = enabled; }
+static inline bool ui_face_on(void) { return s_ui_face && ttf_font_ui_ready(); }
+static int ui_face_enter(void) { return ui_face_on() ? ttf_font_select(TTF_FONT_SLOT_UI) : -1; }
+static void ui_face_leave(int *keep) { if (*keep >= 0) ttf_font_select(*keep); }
+#define UI_FACE_SCOPE int ui_face_keep_ __attribute__((cleanup(ui_face_leave))) = ui_face_enter()
+#define ui_ttf_builtin() (ui_face_on() ? false : ttf_font_is_builtin())
+#define ui_ttf_ready() (ui_face_on() ? true : ttf_font_ready())
+#define ui_ttf_has_text(text) (ui_face_on() ? ttf_font_slot_has_text(TTF_FONT_SLOT_UI, (text)) : ttf_font_has_text(text))
+#else
+#define UI_FACE_SCOPE (void)0
+#define ui_ttf_builtin() ttf_font_is_builtin()
+#define ui_ttf_ready() ttf_font_ready()
+#define ui_ttf_has_text(text) ttf_font_has_text(text)
+#endif
+
 #define UI_SEL_INSET 4
 #define UI_SEL_RING 3
 
@@ -331,6 +349,7 @@ void ui_text(
     uint8_t* framebuffer, int x, int y_top, int px, const char* text,
     enum EpdFontFlags align, bool inverted
 ) {
+    UI_FACE_SCOPE;
 #ifdef KIIKO_UI_LOCALIZATION
     text=ui_tr(text);
 #endif
@@ -338,12 +357,13 @@ void ui_text(
     px = ui_text_effective_px(px);
     uint8_t fg = inverted ? UI_INK_WHITE : UI_INK_BLACK;
     uint8_t bg = inverted ? UI_INK_BLACK : UI_INK_WHITE;
-    if ((!s_system_ttf || ttf_font_is_builtin()) && ui_font_has_text(text))
+    if ((!s_system_ttf || ui_ttf_builtin()) && ui_font_has_text(text))
         ui_font_draw_text_px(framebuffer, x, y_top + ui_font_ascender_px(px), px, text, align, fg, bg, false);
     else ttf_draw_text_px(framebuffer, x, y_top + ttf_ascender_px(px), px, text, align, fg, bg);
 }
 
 void ui_text_line_span_px(int px, const char* text, int* above, int* below) {
+    UI_FACE_SCOPE;
 #ifdef KIIKO_UI_LOCALIZATION
     text=ui_tr(text);
 #endif
@@ -354,7 +374,7 @@ void ui_text_line_span_px(int px, const char* text, int* above, int* below) {
     px = ui_text_effective_px(px);
     int a = 0, b = 0;
     if (text && text[0]) {
-        if ((!s_system_ttf || ttf_font_is_builtin()) && ui_font_has_text(text))
+        if ((!s_system_ttf || ui_ttf_builtin()) && ui_font_has_text(text))
             ui_font_measure_line_px(px, text, &a, &b);
         else ttf_measure_line_px(px, text, &a, &b);
     }
@@ -362,6 +382,7 @@ void ui_text_line_span_px(int px, const char* text, int* above, int* below) {
     if (below) *below = b;
 }
 int ui_text_ink_center_y(int y_top, int px, const char *text) {
+    UI_FACE_SCOPE;
 #ifdef KIIKO_UI_LOCALIZATION
     text=ui_tr(text);
 #endif
@@ -373,7 +394,7 @@ int ui_text_ink_center_y(int y_top, int px, const char *text) {
     px = ui_text_effective_px(px);
     int above = 0, below = 0, ascender = 0;
     if (text && text[0]) {
-        if ((!s_system_ttf || ttf_font_is_builtin()) && ui_font_has_text(text)) {
+        if ((!s_system_ttf || ui_ttf_builtin()) && ui_font_has_text(text)) {
             ui_font_measure_line_px(px, text, &above, &below);
             ascender = ui_font_ascender_px(px);
         } else {
@@ -393,13 +414,14 @@ int ui_text_fixed_width_px(int px, const char* text) {
 }
 
 int ui_text_fixed_context_width_px(int px, const char* text, const char* font_sample) {
+    UI_FACE_SCOPE;
 #ifdef KIIKO_UI_LOCALIZATION
     text=ui_tr(text);
     font_sample=ui_tr(font_sample);
 #endif
 
     if (!text || px <= 0) return 0;
-    return (!s_system_ttf || ttf_font_is_builtin()) && ui_font_has_text(font_sample ? font_sample : text)
+    return (!s_system_ttf || ui_ttf_builtin()) && ui_font_has_text(font_sample ? font_sample : text)
         ? ui_font_text_width_px(px, text)
         : ttf_text_width_px(px, text);
 }
@@ -408,13 +430,14 @@ void ui_text_fixed(
     uint8_t* framebuffer, int x, int y_top, int px, const char* text,
     enum EpdFontFlags align, bool inverted
 ) {
+    UI_FACE_SCOPE;
 #ifdef KIIKO_UI_LOCALIZATION
     text=ui_tr(text);
 #endif
 
     uint8_t fg = inverted ? UI_INK_WHITE : UI_INK_BLACK;
     uint8_t bg = inverted ? UI_INK_BLACK : UI_INK_WHITE;
-    if ((!s_system_ttf || ttf_font_is_builtin()) && ui_font_has_text(text))
+    if ((!s_system_ttf || ui_ttf_builtin()) && ui_font_has_text(text))
         ui_font_draw_text_px(framebuffer, x, y_top + ui_font_ascender_px(px), px, text, align, fg, bg, false);
     else
         ttf_draw_text_px(framebuffer, x, y_top + ttf_ascender_px(px), px, text, align, fg, bg);
@@ -435,6 +458,7 @@ void ui_text_fixed_context_vc(
     uint8_t* framebuffer, int x, int center_y, int px, const char* text,
     const char* font_sample, enum EpdFontFlags align, bool inverted
 ) {
+    UI_FACE_SCOPE;
 #ifdef KIIKO_UI_LOCALIZATION
     text=ui_tr(text);
     font_sample=ui_tr(font_sample);
@@ -444,7 +468,7 @@ void ui_text_fixed_context_vc(
     int above = 0, below = 0;
     uint8_t fg = inverted ? UI_INK_WHITE : UI_INK_BLACK;
     uint8_t bg = inverted ? UI_INK_BLACK : UI_INK_WHITE;
-    if ((!s_system_ttf || ttf_font_is_builtin()) && ui_font_has_text(font_sample ? font_sample : text)) {
+    if ((!s_system_ttf || ui_ttf_builtin()) && ui_font_has_text(font_sample ? font_sample : text)) {
         ui_font_measure_line_px(px, text, &above, &below);
         ui_font_draw_text_px(framebuffer, x, center_y + (above - below) / 2, px, text, align, fg, bg, false);
     } else {
@@ -455,13 +479,14 @@ void ui_text_fixed_context_vc(
 
 void ui_text_box(uint8_t *fb, EpdRect box, int px, const char *text,
                  enum EpdFontFlags align, bool inverted) {
+    UI_FACE_SCOPE;
 #ifdef KIIKO_UI_LOCALIZATION
     text=ui_tr(text);
 #endif
 
     if (!fb || !text || !text[0] || box.width <= 0 || box.height <= 0) return;
     px = ui_text_effective_px(px);
-    const bool builtin = (!s_system_ttf || ttf_font_is_builtin()) && ui_font_has_text(text);
+    const bool builtin = (!s_system_ttf || ui_ttf_builtin()) && ui_font_has_text(text);
     while (px > 1) {
         int above = 0, below = 0;
         if (builtin) ui_font_measure_line_px(px,text,&above,&below);
@@ -485,6 +510,7 @@ void ui_text_box(uint8_t *fb, EpdRect box, int px, const char *text,
 
 void ui_text_fixed_ink_vc(uint8_t *fb, int x, int center_y, int px, const char *text,
                           enum EpdFontFlags align, uint8_t gray) {
+    UI_FACE_SCOPE;
 #ifdef KIIKO_UI_LOCALIZATION
     text=ui_tr(text);
 #endif
@@ -492,7 +518,7 @@ void ui_text_fixed_ink_vc(uint8_t *fb, int x, int center_y, int px, const char *
     if (!fb || !text || !*text || px <= 0) return;
     int above = 0, below = 0;
     uint8_t ink = ui_contrast_gray(gray) >> 4;
-    if ((!s_system_ttf || ttf_font_is_builtin()) && ui_font_has_text(text)) {
+    if ((!s_system_ttf || ui_ttf_builtin()) && ui_font_has_text(text)) {
         ui_font_measure_line_px(px, text, &above, &below);
         ui_font_draw_text_px(fb, x, center_y + (above-below)/2, px, text, align, ink, UI_INK_WHITE, false);
     } else {
@@ -502,9 +528,10 @@ void ui_text_fixed_ink_vc(uint8_t *fb, int x, int center_y, int px, const char *
 }
 
 static bool title_uses_active_font(const char *sample) {
+    UI_FACE_SCOPE;
     // 用户字体始终跟随当前页，不因界面的系统字体标志改回内建黑体。
     // User fonts always follow the active page, independently of the UI's system-face flag.
-    return ttf_font_ready() && (!ttf_font_is_builtin() || ttf_font_has_text(sample));
+    return ui_ttf_ready() && (!ui_ttf_builtin() || ui_ttf_has_text(sample));
 }
 
 static const char *title_codepoint(const char *text,char glyph[5]) {
@@ -514,10 +541,12 @@ static const char *title_codepoint(const char *text,char glyph[5]) {
     return text+n;
 }
 static bool title_ui_glyph(const char *glyph) {
-    return !ttf_font_has_text(glyph) && ui_font_has_text(glyph);
+    UI_FACE_SCOPE;
+    return !ui_ttf_has_text(glyph) && ui_font_has_text(glyph);
 }
 static bool title_needs_ui_glyphs(const char *sample) {
-    if(!sample || !title_uses_active_font(sample) || ttf_font_has_text(sample))return false;
+    UI_FACE_SCOPE;
+    if(!sample || !title_uses_active_font(sample) || ui_ttf_has_text(sample))return false;
     while(*sample) {
         char glyph[5];sample=title_codepoint(sample,glyph);
         if(title_ui_glyph(glyph))return true;
@@ -538,6 +567,7 @@ static int title_native_px(int px,const char *sample) {
 
 void ui_text_fixed_context_aa_vc(uint8_t *fb,int x,int center_y,int px,const char *text,
                                const char *font_sample,enum EpdFontFlags align,uint8_t gray,uint8_t background) {
+    UI_FACE_SCOPE;
 #ifdef KIIKO_UI_LOCALIZATION
     text=ui_tr(text);
     font_sample=ui_tr(font_sample);
@@ -546,7 +576,7 @@ void ui_text_fixed_context_aa_vc(uint8_t *fb,int x,int center_y,int px,const cha
     if(!fb||!text||!*text||px<=0)return;
     int above=0,below=0;
     uint8_t ink=ui_contrast_gray(gray)>>4,back=ui_contrast_gray(background)>>4;
-    if((!s_system_ttf||ttf_font_is_builtin())&&ui_font_has_text(font_sample?font_sample:text)) {
+    if((!s_system_ttf||ui_ttf_builtin())&&ui_font_has_text(font_sample?font_sample:text)) {
         ui_font_measure_line_px(px,text,&above,&below);
         ui_font_draw_text_px(fb,x,center_y+(above-below)/2,px,text,align,ink,back,false);
     } else {
@@ -558,6 +588,7 @@ void ui_text_fixed_context_aa_vc(uint8_t *fb,int x,int center_y,int px,const cha
 }
 
 int ui_text_title_width_px(int px, const char *text, const char *font_sample) {
+    UI_FACE_SCOPE;
 #ifdef KIIKO_UI_LOCALIZATION
     text=ui_tr(text);
     font_sample=ui_tr(font_sample);
@@ -593,6 +624,7 @@ int ui_text_title_fit(char *text, int preferred_px, int width, const char *font_
 
 void ui_text_title_background_vc(uint8_t *fb, int x, int center_y, int px, const char *text,
                                  const char *font_sample, enum EpdFontFlags align, uint8_t background) {
+    UI_FACE_SCOPE;
 #ifdef KIIKO_UI_LOCALIZATION
     text=ui_tr(text);
     font_sample=ui_tr(font_sample);
@@ -658,6 +690,7 @@ void ui_text_bw(
     uint8_t* framebuffer, int x, int y_top, int px, const char* text,
     enum EpdFontFlags align, bool inverted
 ) {
+    UI_FACE_SCOPE;
 #ifdef KIIKO_UI_LOCALIZATION
     text=ui_tr(text);
 #endif
@@ -665,7 +698,7 @@ void ui_text_bw(
     px = ui_text_effective_px(px);
     uint8_t fg = inverted ? UI_INK_WHITE : UI_INK_BLACK;
     uint8_t bg = inverted ? UI_INK_BLACK : UI_INK_WHITE;
-    if ((!s_system_ttf || ttf_font_is_builtin()) && ui_font_has_text(text))
+    if ((!s_system_ttf || ui_ttf_builtin()) && ui_font_has_text(text))
         ui_font_draw_text_px(framebuffer, x, y_top + ui_font_ascender_px(px), px, text, align, fg, bg, true);
     else ttf_draw_text_px_bw(framebuffer, x, y_top + ttf_ascender_px(px), px, text, align, fg, bg);
 }
@@ -674,6 +707,7 @@ void ui_text_vc(
     uint8_t* framebuffer, int x, int center_y, int px, const char* text,
     enum EpdFontFlags align, bool inverted
 ) {
+    UI_FACE_SCOPE;
 #ifdef KIIKO_UI_LOCALIZATION
     text=ui_tr(text);
 #endif
@@ -683,7 +717,7 @@ void ui_text_vc(
     int below = 0;
     uint8_t fg = inverted ? UI_INK_WHITE : UI_INK_BLACK;
     uint8_t bg = inverted ? UI_INK_BLACK : UI_INK_WHITE;
-    if ((!s_system_ttf || ttf_font_is_builtin()) && ui_font_has_text(text)) {
+    if ((!s_system_ttf || ui_ttf_builtin()) && ui_font_has_text(text)) {
         ui_font_measure_line_px(px, text, &above, &below);
         ui_font_draw_text_px(framebuffer, x, center_y + (above - below) / 2, px, text, align, fg, bg, false);
     } else {
@@ -948,9 +982,10 @@ void ui_hairline(uint8_t* framebuffer, int y, int x, int w, uint8_t color) {
 }
 
 static void header_ink_span(int y_top, int px, const char* text, int* top, int* bot) {
+    UI_FACE_SCOPE;
     int above = 0;
     int below = 0;
-    if (ttf_font_ready() && text != NULL && text[0] != '\0') {
+    if (ui_ttf_ready() && text != NULL && text[0] != '\0') {
         ttf_measure_line_px(px, text, &above, &below);
         const int base = y_top + ttf_ascender_px(px);
         *top = base - above;

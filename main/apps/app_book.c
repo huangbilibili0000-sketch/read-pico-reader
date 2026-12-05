@@ -235,6 +235,7 @@ extern const app_desc_t app_device_settings;
 #include "read_pico_transfer.h"
 #include "read_pico_search.h"
 #include "settings.h"
+#include "book_readest_sync.h"
 #include "book/book_reader_input.h"
 #include "ttf_font.h"
 #include "ui_kit.h"
@@ -5856,6 +5857,9 @@ static bool reader_image_dims(void* ctx, int image, int* width, int* height) {
 }
 #include "book_ticket_reader.inc"
 static void free_book(void) {
+    // koko：关书前把章节进度上传 Readest（只在 WiFi 已连上时）。/ koko: upload chapter progress before closing, WiFi permitting.
+    if (s_text && s_path[0] && book_kind() == BOOK_KIND_EPUB)
+        (void)readest_sync_progress(s_path, (int)s_chapter, (int)percent(s_page), true, true);
     s_reader_rule_pending = false;
     // koko：关书时写回并卸下逐书设置，回到全局值。/ koko: flush and drop the per-book profile, returning to globals.
     app_settings_book_profile_close();
@@ -6386,6 +6390,9 @@ static bool open_book_impl(app_ctx_t* ctx, const char* path) {
     // again is the signal that it belongs there.
     if (shelf_hidden_load(s_path)&&!shelf_hidden_save(s_path,false)){copy_text(s_reader_notice,sizeof(s_reader_notice),"重新上架失败，请重试");s_reader_notice_until=ctx->now_ms+3000;}
     ESP_LOGI(TAG, "opened kind=%d chapters=%u pages=%u px=%d", book_kind(), (unsigned)book_chapter_count(), (unsigned)book_layout_page_count(), s_px);
+    // koko：WiFi 已连上时，后台向 Readest 拉取/上传章节进度。/ koko: with WiFi already up, sync chapter progress with Readest.
+    if (book_kind() == BOOK_KIND_EPUB)
+        (void)readest_sync_progress(s_path, (int)s_chapter, (int)percent(s_page), false, true);
     return true;
 }
 /* ---- 首次打开书籍时预热封面缓存 / Warm the cover cache when a book first opens ---- */
@@ -10541,8 +10548,29 @@ static app_redraw_t on_tick(app_ctx_t* ctx) {
     // 字体开关留下的重排在这里做：触摸回调的栈太深，一章排下来会把主任务栈顶穿（实测溢出过）。
     // The font switch's re-typeset happens here: the touch callback runs too deep, and laying out a
     // chapter from there overran the main task stack (measured).
+    {
+        // koko：Readest 云端进度更靠后时跳到那一章。/ koko: jump to the cloud chapter when Readest is further ahead.
+        readest_progress_t cloud;
+        if (readest_sync_progress_take(&cloud) && s_text && s_view == READING && !strcmp(cloud.path, s_path) &&
+            cloud.chapter > (int)s_chapter && (size_t)cloud.chapter < book_chapter_count()) {
+            if (load_chapter(ctx, (size_t)cloud.chapter, 0, false)) {
+                save_progress();
+                snprintf(s_reader_notice, sizeof(s_reader_notice), "已跳到 Readest 進度（%d%%）", cloud.pct);
+                s_reader_notice_until = ctx->now_ms + 2500;
+                return APP_REDRAW_PAGE;
+            }
+        }
+    }
     if (s_profile_reload_pending) {
         s_profile_reload_pending = false;
+        // 字体（含阅读字体文件）在浅栈这里换，再重排本章。/ Swap faces here on the shallow stack, then re-typeset.
+        lock_draw();
+        app_font_activate_reading();
+        if (app_settings_book_fonts() != s_book_fonts_applied) {
+            s_book_fonts_applied = app_settings_book_fonts();
+            book_set_embedded_fonts(s_book_fonts_applied);
+        }
+        unlock_draw();
         if (s_text) (void)load_chapter(ctx, s_chapter, reader_saved_offset(s_page), false);
         return APP_REDRAW_PAGE;
     }

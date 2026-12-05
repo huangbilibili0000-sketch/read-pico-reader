@@ -23,6 +23,9 @@
 #include "read_pico_transfer.h"
 #include "book_store.h"
 #include "book_readest_sync.h"
+#include "book_progress.h"
+#include <strings.h>
+#include <sys/stat.h>
 #include "ui_gesture.h"
 #include "ui_kit.h"
 #include "ui_nav.h"
@@ -47,6 +50,9 @@ extern const app_desc_t app_transfer;
 static int s_page;
 static bool s_wifi_stage, s_wifi_live, s_resume_refresh;
 static unsigned s_seen_revision, s_seen_imports;
+// koko：书库读完后，把最近读的书和 Readest 同步章节进度。/ koko: after listing, sync the last-read book's chapter progress.
+static bool s_progress_started;
+static char s_progress_note[64];
 static char s_qr[256];
 
 static EpdRect row_rect(int index) {
@@ -107,6 +113,8 @@ static app_redraw_t rd_key(app_ctx_t* ctx, int key) {
 
 static void rd_enter(app_ctx_t* ctx) {
     s_seen_revision = 0;
+    s_progress_started = false;
+    s_progress_note[0] = 0;
     s_page = 0;
     s_resume_refresh = false;
     s_seen_imports = readest_sync_import_count();
@@ -194,6 +202,8 @@ static void render(app_ctx_t* ctx, uint8_t* fb) {
     ui_text_vc(fb, 342, 107, 34, "Readest 书库", EPD_DRAW_ALIGN_CENTER, false);
     if (status.message[0])
         ui_text_box(fb, (EpdRect){36, 138, 612, 40}, 20, status.message, EPD_DRAW_ALIGN_CENTER, false);
+    if (s_progress_note[0])
+        ui_text_box(fb, (EpdRect){36, 176, 612, 34}, 18, s_progress_note, EPD_DRAW_ALIGN_CENTER, false);
 
     if (!status.linked) {
         if (s_qr[0]) {
@@ -314,6 +324,30 @@ static app_redraw_t rd_tick(app_ctx_t* ctx) {
     if (imported != s_seen_imports) {
         s_seen_imports = imported;
         book_store_notify_changed();
+    }
+    if (!s_progress_started && status.linked && !status.busy && status.state == READEST_SYNC_DONE && status.page >= 1) {
+        s_progress_started = true;
+        char last[400];
+        book_progress_t local;
+        struct stat st;
+        size_t n = book_progress_last_path(last, sizeof(last)) ? strlen(last) : 0;
+        if (n > 5 && !strcasecmp(last + n - 5, ".epub") && stat(last, &st) == 0 &&
+            book_progress_load_checked(last, (uint32_t)st.st_size, &local) == ESP_OK)
+            (void)readest_sync_progress(last, local.chapter, local.pct, false, false);
+    }
+    readest_progress_t cloud;
+    if (readest_sync_progress_take(&cloud)) {
+        // 只在主线程改进度记录。/ Progress records change on the main thread only.
+        struct stat st;
+        book_progress_t local;
+        if (stat(cloud.path, &st) == 0 && book_progress_load_checked(cloud.path, (uint32_t)st.st_size, &local) == ESP_OK) {
+            local.chapter = (uint16_t)cloud.chapter;
+            local.byte_off = 0;
+            local.pct = (uint8_t)(cloud.pct > 100 ? 100 : cloud.pct);
+            if (book_progress_save(cloud.path, &local) == ESP_OK)
+                snprintf(s_progress_note, sizeof(s_progress_note), "已同步 Readest 進度：%d%%", cloud.pct);
+            return APP_REDRAW_PAGE;
+        }
     }
     if (status.revision == s_seen_revision) return APP_REDRAW_NONE;
     s_seen_revision = status.revision;

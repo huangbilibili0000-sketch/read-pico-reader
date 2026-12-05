@@ -491,6 +491,7 @@ static const char *const s_hant_extra[] = {
     "已下载并加入书架",
     "已保存到 Pictures",
     "已取消",
+    "已同步 Readest 進度：%d%%",
     "已在书架",
     "已在手机上拒绝登录",
     "已导入",
