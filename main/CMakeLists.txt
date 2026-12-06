@@ -108,6 +108,7 @@ kiiko_board_sources(kiiko_selected_sources "${CMAKE_CURRENT_LIST_DIR}" "app_main
         "apps/app_transfer.c"
         "apps/app_cloud_sync.c"
         "apps/app_readest.c"
+        "apps/app_transfer_hub.c"
         "apps/usb_storage.c"
         "book/book_store.c"
         "book/book_xteink_sync.c"
@@ -319,6 +320,7 @@ kiiko_board_sources(kiiko_selected_sources "${CMAKE_CURRENT_LIST_DIR}" "app_main
         "apps/app_transfer.c"
         "apps/app_cloud_sync.c"
         "apps/app_readest.c"
+        "apps/app_transfer_hub.c"
         "apps/usb_storage.c"
         "book/book_store.c"
         "book/book_xteink_sync.c"
@@ -396,7 +398,7 @@ if(NOT KIIKO_BOARD_METALIO47)
     # Keep recovery and storage compatible with the existing 4 MiB application slots.
     # Size-optimize management, setup, home and lock artwork; retain reader/font/decoder loops.
     foreach(source IN LISTS kiiko_selected_sources)
-        if(source MATCHES "(^|/)(settings|lock_screen|ui/ui_(menu|kit|nav)|book/book_(added|library|import|progress|title|store|cover_auto|ticket|lock_collage|lock_bookmark)|book/book_(xteink_sync|readest_sync|weread_cover|history_backup)|boot_state|factory_reset|setup_state|lock_pin(_flow)?|time_service|book/book_index_cache|ui/ui_(pinpad|ime|home_clock|home_widget|wallpaper)|apps/(app_cloud_sync|app_readest|usb_storage|file_tree|file_search)|font/online_font(_store)?|ota_(online|update|release)|ui/ui_(online_fonts|keyboard)|ui/datamatrix|factory/pmu_selftest|apps/app_(device_settings|files|transfer|onboarding|dashboard|image))[.]c$")
+        if(source MATCHES "(^|/)(settings|lock_screen|ui/ui_(menu|kit|nav)|book/book_(added|library|import|progress|title|store|cover_auto|ticket|lock_collage|lock_bookmark)|book/book_(xteink_sync|readest_sync|weread_cover|history_backup)|boot_state|factory_reset|setup_state|lock_pin(_flow)?|time_service|book/book_index_cache|ui/ui_(pinpad|ime|home_clock|home_widget|wallpaper)|apps/(app_cloud_sync|app_readest|app_transfer_hub|usb_storage|file_tree|file_search)|font/online_font(_store)?|ota_(online|update|release)|ui/ui_(online_fonts|keyboard)|ui/datamatrix|factory/pmu_selftest|apps/app_(device_settings|files|transfer|onboarding|dashboard|image))[.]c$")
             set_property(SOURCE "${source}" APPEND PROPERTY COMPILE_OPTIONS "-Os")
         endif()
         # 在线字体、联网升级、自检、键盘输入法与二维码不在阅读刷新路径上，同样按尺寸优化，给快速灰阶的 GRAY8 GL16 表腾出空间。

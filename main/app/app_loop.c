@@ -673,7 +673,7 @@ static void menu_feedback(app_ctx_t* ctx, const app_desc_t* current,
 // Leave the old page, enter the new one, then present a full page.
 static bool main_page_ready(app_ctx_t* ctx, const app_desc_t* app) {
     int index = app_index_of(app);
-    return index >= 0 && index < 4 &&
+    return index >= 0 && index < UI_NAV_SLOTS &&
            app->main_page_visible && app->main_page_visible(ctx);
 }
 

@@ -1271,5 +1271,16 @@
   "选择百分比，先预览目标页码": "Pick a percentage to preview the page",
   "逐书设置写入失败，请检查 TF 卡": "Couldn't save per-book settings; check the TF card",
   "阅星瞳APP导入": "Import from Yuexingtong app",
-  "阅读显示": "Reading display"
+  "阅读显示": "Reading display",
+  "kiikoread  /  阅读票根": "kiikoread  /  Reading ticket",
+  "已读 %u%%  ·  %s": "Read %u%%  ·  %s",
+  "已读 —": "Read —",
+  "今日阅读 %s  ·  翻页 %u 次": "Today %s  ·  %u page turns",
+  "今日阅读 —  ·  日期未同步": "Today —  ·  date not synced",
+  "累计阅读 %s  ·  翻页 %u 次": "Total %s  ·  %u page turns",
+  "在每一页里，留下时间的凭证": "A receipt of time, left on every page",
+  "%llu 小时 %02llu 分 %02llu 秒": "%llu h %02llu min %02llu s",
+  "%llu 分 %02llu 秒": "%llu min %02llu s",
+  "传书": "Transfer",
+  "传书与书库": "Transfer & libraries"
 }

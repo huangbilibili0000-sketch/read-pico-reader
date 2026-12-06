@@ -127,7 +127,7 @@ static void status_text(uint8_t *fb, int x, int y, int px, const char *text,
 #pragma GCC pop_options
 #endif
 
-static const char *const labels[] = {"首页", "书架", "文件管理", "设置"};
+static const char *const labels[] = {"首页", "书架", "文件管理", "设置", "传书"};
 static int s_power_signature=-1000;
 static unsigned status_radios(void) {
     read_pico_transfer_status_t network;
@@ -165,11 +165,11 @@ void ui_nav_wifi_icon(uint8_t *fb, int cx, int cy, int size, uint8_t gray) {
 static void icon(uint8_t *fb, int tab, int cx, int y) {
     // 四个底栏图标固定用 Lucide 细线原图，线宽与状态栏一致；y 是图标盒顶边。
     // The four bar icons stay on upstream Lucide line art at the status-bar stroke weight; y is the box top.
-    static const ui_icon_t tabs[4] = {
+    static const ui_icon_t tabs[UI_NAV_SLOTS] = {
         UI_ICON_HOUSE, UI_ICON_LIBRARY_BIG,
-        UI_ICON_FOLDER_OPEN, UI_ICON_SLIDERS_HORIZONTAL,
+        UI_ICON_FOLDER_OPEN, UI_ICON_SLIDERS_HORIZONTAL, UI_ICON_WIFI,
     };
-    if (tab < 0 || tab >= 4) return;
+    if (tab < 0 || tab >= UI_NAV_SLOTS) return;
     ui_click_feedback_register(fb, (EpdRect){cx - 30, y - 12, 60, 60}, UI_CLICK_NAV, tabs[tab]);
     ui_draw_icon(fb, cx, y + 18, UI_NAV_TAB_ICON_PX, tabs[tab], UI_GRAY_BLACK);
 }
@@ -183,8 +183,8 @@ void ui_nav_draw(uint8_t *fb, int active) {
         // Reserve a blank fast-refresh boundary; short-update the marker on white while retaining icons and text.
         ui_fill_rect_fast((EpdRect){0, UI_NAV_MARKER_TOP, UI_LOCK_WIDTH, UI_NAV_MARKER_BOTTOM - UI_NAV_MARKER_TOP}, UI_GRAY_WHITE, fb);
     }
-    for (int i = 0; i < 4; ++i) {
-        int center = (i * 2 + 1) * UI_LOCK_WIDTH / 8;
+    for (int slot = 0; slot < UI_NAV_SLOTS; ++slot) {
+        int i = ui_nav_tab_of_slot(slot), center = ui_nav_slot_center(slot);
         if (i == active) ui_fill_rect_fast((EpdRect){center - 28, UI_NAV_TOP + 1, 56, 5}, UI_GRAY_BLACK, fb);
         icon(fb, i, center, UI_NAV_TOP + 27);
         ui_text(fb, center, UI_NAV_TOP + 74, 17, labels[i], EPD_DRAW_ALIGN_CENTER, false);
@@ -281,10 +281,9 @@ void ui_nav_status(uint8_t *fb) {
 
 int ui_nav_hit(uint16_t x, uint16_t y) {
     if (x >= UI_LOCK_WIDTH || y < UI_NAV_TOUCH_TOP || y >= UI_LOCK_HEIGHT) return -1;
-    int tab = x * 4 / UI_LOCK_WIDTH;
-    return tab < 4 ? tab : -1;
+    return ui_nav_tab_of_slot(ui_nav_slot_at(x));
 }
 
 void ui_nav_request(app_ctx_t *ctx, int index) {
-    if (index >= 0 && index < 4) ctx->request_app = app_at(index);
+    if (index >= 0 && index < UI_NAV_SLOTS) ctx->request_app = app_at(index);
 }

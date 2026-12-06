@@ -29,6 +29,10 @@
 #include "ttf_font.h"
 #include "ui_kit.h"
 
+// koko：票根文字跟随界面语言（含繁体）。/ koko: ticket text follows the UI language, Traditional included.
+#ifdef KIIKO_UI_LOCALIZATION
+#include "ui_locale_format.h"
+#endif
 #include "book/book_ticket_data.inc"
 
 static void text_fit(char *text, int px, int width) {
