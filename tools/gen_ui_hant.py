@@ -174,11 +174,18 @@ def main():
     lines.append('};')
     lines.append('// 英文字典以外、也要转繁体的界面字面量（按 strcmp 排序）。')
     lines.append('// UI literals outside the English catalog that also convert (strcmp order).')
-    lines.append('static const char *const s_hant_extra[] = {')
+    lines.append('static const char *const s_hant_extra[] __attribute__((unused)) = {')
     for key in extra:
         lines.append('    %s,' % c_string(key))
     if not extra:
         lines.append('    "",')
+    lines.append('};')
+    # 运行时台湾用语词表：英文字典以外的界面字（koko45 同样全部转换）也换成台湾用语。
+    # Runtime Taiwan vocabulary so literals outside the vetted list still use Taiwan wording.
+    lines.append('// 台湾用语（运行时整词替换，长词优先）。/ Taiwan vocabulary replaced at runtime, longest first.')
+    lines.append('static const ui_locale_pair_t s_hant_words[] = {')
+    for key in sorted(TW_WORDS, key=lambda w: (-len(w.encode()), w)):
+        lines.append('    {%s,%s},' % (c_string(key), c_string(TW_WORDS[key])))
     lines.append('};')
     OUT.write_text('\n'.join(lines) + '\n', encoding='utf-8')
     print(f'{len(pairs)} character pairs, {len(overrides)} phrase overrides -> {OUT.relative_to(ROOT)}')

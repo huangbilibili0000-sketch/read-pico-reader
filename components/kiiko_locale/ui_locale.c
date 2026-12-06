@@ -39,12 +39,9 @@ static const ui_locale_pair_t *find_pair(const ui_locale_pair_t *pairs,size_t co
 
 #ifdef ESP_PLATFORM
 static bool hant_allowed(const char *text){
-    if(find_pair(s_pairs,sizeof(s_pairs)/sizeof(s_pairs[0]),text))return true;
-    size_t lo=0,hi=sizeof(s_hant_extra)/sizeof(s_hant_extra[0]);
-    while(lo<hi){size_t mid=lo+(hi-lo)/2;int order=strcmp(text,s_hant_extra[mid]);
-        if(!order)return true;
-        if(order<0)hi=mid;else lo=mid+1;
-    }
+    // koko：与 koko45 一样，界面里所有含汉字的固件字面量都转繁体（只有 DROM 字面量会走到这里，书名与正文不受影响）。
+    // koko: like koko45, convert every firmware literal containing Han text (only DROM literals reach here; titles and book text are untouched).
+    for(const unsigned char *p=(const unsigned char*)text;*p;++p)if(*p>=0xe3&&*p<=0xe9)return true;
     return false;
 }
 
@@ -60,19 +57,37 @@ static uint16_t hant_char(uint16_t cp){
 // 逐字原地转换（只替换3字节BMP汉字，长度不变）；没有变化返回NULL。
 // Per-character conversion of 3-byte BMP Han only (length preserved); NULL when nothing changes.
 static char *hant_convert(const char *text){
-    size_t length=strlen(text);char *out=NULL;
-    for(size_t i=0;i+2<length;){
+    // 先整词换台湾用语（可变长），其余逐字转换；没有变化返回NULL。
+    // Taiwan words first (length may change), then per character; NULL when nothing changes.
+    size_t length=strlen(text);
+    char *out=heap_caps_malloc(length*2+1,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+    if(!out)return NULL;
+    size_t used=0;bool changed=false;
+    for(size_t i=0;i<length;){
         const unsigned char *p=(const unsigned char*)text+i;
-        if((p[0]&0xf0)==0xe0&&(p[1]&0xc0)==0x80&&(p[2]&0xc0)==0x80){
+        if((p[0]&0xf0)==0xe0){
+            bool word=false;
+            for(size_t w=0;w<sizeof(s_hant_words)/sizeof(s_hant_words[0]);++w){
+                size_t n=strlen(s_hant_words[w].zh),m=strlen(s_hant_words[w].en);
+                if(n<=length-i&&!memcmp(text+i,s_hant_words[w].zh,n)&&used+m<=length*2){
+                    memcpy(out+used,s_hant_words[w].en,m);used+=m;i+=n;word=changed=true;break;
+                }
+            }
+            if(word)continue;
+        }
+        if(i+2<length+0&&(p[0]&0xf0)==0xe0&&(p[1]&0xc0)==0x80&&(p[2]&0xc0)==0x80){
             uint16_t cp=(uint16_t)(((p[0]&0x0f)<<12)|((p[1]&0x3f)<<6)|(p[2]&0x3f));
             uint16_t to=hant_char(cp);
             if(to!=cp&&to>=0x800){
-                if(!out){out=heap_caps_malloc(length+1,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);if(!out)return NULL;memcpy(out,text,length+1);}
-                out[i]=(char)(0xe0|(to>>12));out[i+1]=(char)(0x80|((to>>6)&0x3f));out[i+2]=(char)(0x80|(to&0x3f));
-            }
-            i+=3;
-        }else i+=p[0]<0x80?1:(p[0]<0xe0?2:(p[0]<0xf0?3:4));
+                out[used]=(char)(0xe0|(to>>12));out[used+1]=(char)(0x80|((to>>6)&0x3f));out[used+2]=(char)(0x80|(to&0x3f));
+                changed=true;
+            }else memcpy(out+used,p,3);
+            used+=3;i+=3;continue;
+        }
+        out[used++]=text[i++];
     }
+    out[used]=0;
+    if(!changed){heap_caps_free(out);return NULL;}
     return out;
 }
 
